@@ -35,6 +35,14 @@ export function ensureWorlds({ sizes = ["demo", "standard"], bench = false, log 
   return ok;
 }
 
+/** Builds the shop website (served at /shop/) when it has not been built. It is generated, so not kept in git. */
+export function ensureShop(log = console.log) {
+  if (existsSync(join(ROOT, "business", "site", "dist", "index.html"))) return true;
+  log("Building the shop website: it takes a few seconds and only happens once.");
+  return spawnSync(process.execPath, ["business/site/build.mjs"], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] }).status === 0;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.exit(ensureWorlds({ bench: process.argv.includes("--all") }) ? 0 : 1);
+  const worlds = ensureWorlds({ bench: process.argv.includes("--all") });
+  process.exit(worlds && ensureShop() ? 0 : 1);
 }

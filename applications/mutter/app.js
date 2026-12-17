@@ -1,556 +1,239 @@
-// Mutter: the shop's short-post account. A timeline of what the shop says and what is said to it, mentions,
-// a post opened with its conversation, what is trending (the day's news), private messages, a 280-character
-// composer that posts for real, and how the account is doing. Words first: quick, dry, no pictures needed.
-import { startApp, esc, num, plural, avatar, emptyState, skeleton, slideOver, stagger, toast, countTo, pulse, node } from "../lib/ui.js";
-import { spiral } from "../lib/icons.js";
-import { isScreenRead } from "../lib/client.js";
-import { loadTeam } from "../lib/people.js";
-import { plainText, rememberName } from "../lib/plain.js";
-import { readNetwork, childrenOf, talkCount, age, fullTime, glyph, outcomeStrip, fillOutcome, byLine, teamNames, reactControl, wireReactions, authorName, resolvePartners, chart, wireCharts, burst } from "../lib/social.js";
+// Mutter: the shop's short-post account, in the look of the site's Mutter page (lib/site) but on live data.
+// Posts, replies, likes, reposts and direct messages are all real tool calls (list_social_posts, create_social_post,
+// reply_social_post, like_social_post, repost_social_post, list_social_messages, send_social_message), so a customer's
+// reply, or anything an outside AI posts, shows here within seconds.
+// Address bar: #post=SP-002235, #user=handle, #view=home|search|messages|profile, #q=words.
+import { readNetwork, childrenOf } from "../lib/social.js";
+import { world, syncClock, keepLive, call, read } from "../lib/site-kit/live.js";
+import { createPeople } from "../lib/site-kit/people.js";
+import { loadPhotos } from "../lib/site-kit/photos.js";
+// Any name or picture marked data-person opens the small contact card (one shared piece: lib/site-kit/people.js).
+createPeople(world).cards(document);
 
-// The id of this app in applications/apps.json. Its name, colour and icon all come from there.
-const APP_ID = "mutter";
-const NET = "mutter";
-const LIMIT = 280;
-const PAGE = 40;
-const VIEWS = [
-  { id: "timeline", label: "Timeline", icon: "feed" },
-  { id: "mentions", label: "Mentions", icon: "at" },
-  { id: "trending", label: "In the news", icon: "hash" },
-  { id: "messages", label: "Messages", icon: "mail" },
-  { id: "insights", label: "How it is going", icon: "chart" },
-];
+const OT = window.OT, esc = OT.esc, $ = (id) => document.getElementById(id);
+const NET = "mutter", CO = "overthoughtco", LIMIT = 280;
 
-const { world, app } = await startApp({ id: APP_ID });
-document.title = `${app.name} · Overthought & Co.`;
-
-/** Everything the screen knows, refreshed from the world on every change. */
 const S = {
-  view: VIEWS.some((v) => `#${v.id}` === location.hash) ? location.hash.slice(1) : "timeline",
-  records: [], kids: new Map(), byId: new Map(), now: null, failed: null, known: null, fresh: new Set(), freshUntil: new Map(), arrived: [],
-  news: [], names: new Map(), stats: null, convos: null, thread: null, open: null, shown: PAGE, draft: "",
+  posts: [], byId: new Map(), kids: new Map(),
+  mine: { like: {}, rep: {} },        // what this person has done, so the buttons stay lit
+  view: "home", tab: "all", post: null, user: null, q: "",
+  photos: [], photo: null, photoOpen: false, draft: "",
+  convos: [], thread: null, msgs: [], compose: false,
+  news: [], trends: [], said: "",
 };
 
-// ------------------------------------------------------------------ reading the world
+const handle = (a) => a.handle || CO;
+const TICK = '<svg class="tick" viewBox="0 0 24 24" aria-label="The shop’s own account"><path fill="currentColor" d="M12 2.5 14.2 4l2.7-.2 1.1 2.5 2.4 1.3-.4 2.7 1.3 2.4-1.9 1.9-.2 2.7-2.6.8-1.5 2.3-2.6-.8-2.5 1.1-1.8-2-2.7-.4-.5-2.7L2.7 15l1-2.5-1-2.5 2.2-1.6.5-2.7 2.7-.4 1.8-2 2.5 1.1Z"/><path d="m8.5 12.2 2.4 2.4 4.6-5" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+/** Post text for the page: plain words (no codes), escaped, with @names marked. */
+const rich = (t) => esc(OT.plain(t)).replace(/(@[A-Za-z0-9_.]+)/g, '<span class="at">$1</span>');
+
+// ------------------------------------------------------------------ loading
 
 async function load() {
-  const [net, clock, news] = await Promise.all([
-    readNetwork(world, NET), world.clock(), world.call("list_news", { limit: 12 }, { screen: true }).catch(() => ({ ok: false })),
+  await syncClock();
+  const [net, news, trends, dms] = await Promise.all([
+    readNetwork(world, NET, { maxPages: 5 }), read("list_news", { limit: 5 }), read("list_trends", { weeks: 2 }), read("list_social_messages", { network: NET, limit: 60 }),
   ]);
-  S.now = clock.now;
+  if (net.ok) {
+    S.posts = net.records.sort((a, b) => (a.at < b.at ? 1 : -1));
+    S.byId = new Map(S.posts.map((p) => [p.id, p]));
+    S.kids = childrenOf(S.posts);
+  }
   S.news = news.ok ? news.data.news : [];
-  if (!net.ok) { S.failed = net.error; return; }
-  S.failed = null;
-  const before = S.known;
-  S.records = net.records;
-  S.byId = new Map(net.records.map((r) => [r.id, r]));
-  S.kids = childrenOf(net.records);
-  S.known = new Set(net.records.map((r) => r.id));
-  // New ids stay "new" for a few seconds, because one day passing can cause two reads in a row and the
-  // second must not wipe the arrival the first one found.
-  const until = Date.now() + 8000;
-  S.arrived = before ? net.records.filter((r) => !before.has(r.id)) : [];
-  S.arrived.forEach((r) => S.freshUntil.set(r.id, until));
-  S.fresh = new Set([...S.freshUntil].filter(([, t]) => t > Date.now()).map(([id]) => id));
-  S.stats = await world.call("social_stats", { network: NET, days: 90 }, { screen: true });
-  net.records.forEach((x) => rememberName(x.author?.customer_id, x.author?.name));
-  const dms = await world.call("list_social_messages", { network: NET, limit: 60 }, { screen: true });
+  S.trends = trends.ok ? trends.data.trends : [];
   S.convos = dms.ok ? dms.data.conversations : [];
-  await resolvePartners(world, S.convos, S.records);
-  // Who wrote each company post: the post carries a staff id, the team says whose it is.
-  S.names = teamNames(await loadTeam(world).catch(() => []));
+  if (S.thread) { const r = await read("list_social_messages", { thread: S.thread }); S.msgs = r.ok ? r.data.messages : []; }
 }
 
-const topLevel = () => S.records.filter((r) => r.kind === "post");
-const mentions = () => S.records.filter((r) => r.author.kind === "customer");
-/** Whole numbers while a figure counts up. */
-const whole = (v) => num(Math.round(v));
+/** Everything under a post, oldest first, at any depth. */
+const thread = (p) => (S.kids.get(p.id) || []).flatMap((c) => [c, ...thread(c)]);
 
-// ------------------------------------------------------------------ the rail
+// ------------------------------------------------------------------ pieces
 
-function paintRail() {
-  const rail = document.getElementById("rail");
-  const waiting = S.convos ? S.convos.filter((c) => !c.answered).length : 0;
-  const followers = S.stats?.ok ? S.stats.data[NET].followers_now : null;
-  // The business's own identity heads the column (its spiral, its name in its face), then plain tabs with an underline.
-  rail.innerHTML = `
-    <div class="mu-me">
-      <span class="mu-co" style="--s:48px" aria-hidden="true">${spiral({ size: 26 })}</span>
-      <span class="mu-me-text"><b class="mu-name">Overthought &amp; Co.</b><small>@overthoughtco${followers == null ? "" : ` · ${esc(num(followers))} followers`}</small></span>
-      <button class="btn primary small mu-say" id="say" title="Write a post (N)">New post</button>
-    </div>
-    <nav class="mu-tabs" aria-label="Views">${VIEWS.map((v) => `<a class="mu-tab${v.id === S.view ? " is-on" : ""}" href="#${v.id}" aria-current="${v.id === S.view ? "page" : "false"}">
-      ${esc(v.label)}${v.id === "messages" && waiting ? `<small class="mu-waiting" title="${esc(plural(waiting, "conversation"))} waiting for an answer">${waiting}</small>` : ""}</a>`).join("")}</nav>`;
-  rail.querySelector("#say")?.addEventListener("click", writePost);
+function acts(p) {
+  const n = thread(p).length, L = p.likes || 0, R = p.reposts || 0;
+  return `<div class="acts"><button class="cm" data-open="${esc(p.id)}" aria-label="Replies">${OT.ico("reply")}${n || ""}</button><button class="rp${S.mine.rep[p.id] ? " on" : ""}" data-rep="${esc(p.id)}" aria-label="Repost">${OT.ico("repost")}${R || ""}</button><button class="lk${S.mine.like[p.id] ? " on" : ""}" data-like="${esc(p.id)}" aria-label="Like">${OT.ico("heart")}${L || ""}</button><button class="sh" data-share aria-label="Share">${OT.ico("share")}</button></div>`;
+}
+function card(p) {
+  const par = p.parent && S.byId.get(p.parent);
+  return `<article class="p" data-open="${esc(p.id)}">${OT.av(p.author.name)}<div style="min-width:0"><div class="nm"><b data-user="${esc(handle(p.author))}">${esc(p.author.name)}</b>${p.author.kind === "company" ? TICK : ""}<span>@${esc(handle(p.author))} · ${OT.ago(p.at)}</span></div>
+    ${par ? `<div class="rep">Replying to <span class="at">@${esc(handle(par.author))}</span></div>` : ""}<div class="tx">${rich(p.text)}</div>${p.image ? `<img class="pimg" src="/${esc(p.image)}" alt="" loading="lazy">` : ""}${acts(p)}</div></article>`;
+}
+function composer(replyTo) {
+  // A new post may carry one of the company's photos (not a reply); the draft is kept while the photo shelf opens and shuts.
+  const ph = !replyTo && S.photos.length;
+  const draft = replyTo ? "" : S.draft;
+  return `<div class="cmp">${OT.av("Overthought & Co.")}<div><textarea id="ta" maxlength="${LIMIT}" placeholder="${replyTo ? "Post your reply" : "What’s new at the shop?"}" aria-label="${replyTo ? "Reply" : "New post"}">${esc(draft)}</textarea>
+    ${ph && S.photo ? `<div class="chosen"><img src="/${esc(S.photo.path)}" alt="${esc(S.photo.name)}"><button type="button" data-nophoto aria-label="Take the photo off">${OT.ico("x")}</button></div>` : ""}
+    ${ph && S.photoOpen ? `<div class="shelf" role="listbox" aria-label="Photos">${S.photos.map((x, i) => `<button type="button" data-pickph="${i}" role="option" aria-selected="${S.photo === x}" title="${esc(x.name)}"><img src="/${esc(x.path)}" alt="${esc(x.name)}" loading="lazy"></button>`).join("")}</div>` : ""}
+    <div class="row">${ph ? `<button type="button" class="phb${S.photoOpen ? " on" : ""}" data-photo aria-label="Add a photo" aria-expanded="${S.photoOpen}">${OT.ico("grid")}<span>Photo</span></button>` : ""}<span style="flex:1"></span><span class="cnt" id="cnt"></span><button class="pill" data-post="${esc(replyTo || "")}"${draft.trim() ? "" : " disabled"}>${replyTo ? "Reply" : "Post"}</button></div>${S.said ? `<p class="err" role="status">${esc(S.said)}</p>` : ""}</div></div>`;
 }
 
-/** Takes you to the box at the top of the timeline, ready to type. */
-function writePost() {
-  if (S.view !== "timeline" || S.open) { S.open = null; go("timeline"); }
-  requestAnimationFrame(() => document.getElementById("composeText")?.focus());
+function nav() {
+  const items = [["home", "home", "Home"], ["search", "search", "Explore"], ["messages", "mail", "Messages"], ["profile", "person", "Profile"]];
+  $("nav").innerHTML = `<button class="logo" data-view="home" aria-label="Mutter home">${OT.glyph("mutter", 30)}</button>` + items.map((i) => `<button class="nb${S.view === i[0] && !S.post && !S.user ? " on" : ""}" data-view="${i[0]}">${OT.ico(i[1])}<span>${i[2]}</span></button>`).join("") + '<button class="postb" data-compose>Post</button>';
+  $("bottom").innerHTML = items.map((i) => `<button data-view="${i[0]}" aria-label="${i[2]}">${OT.ico(i[1])}</button>`).join("");
+}
+function right() {
+  const max = Math.max(1, ...S.trends.map((t) => t.interest_now || 0));
+  $("right").innerHTML = `<label class="sr">${OT.ico("search")}<input id="rq" type="search" placeholder="Search Mutter" aria-label="Search Mutter" value="${esc(S.q)}"></label>
+    ${S.news.length ? `<div class="box"><h3>What’s happening</h3>${S.news.map((n) => `<button class="tr" data-story="${esc(n.id)}"><small>${esc(n.section)} · ${OT.day(n.at)}</small><b>${esc(n.headline)}</b></button>`).join("")}</div>` : ""}
+    ${new Set(S.trends.map((t) => t.interest_now)).size > 1 ? `<div class="box"><h3>What people want this week</h3>${S.trends.slice().sort((a, b) => b.interest_now - a.interest_now).map((t) => `<div class="tr"><b>${esc((t.in_words || t.category).replace(/^./, (c) => c.toUpperCase()))}</b><div class="bar"><i style="width:${Math.round(((t.interest_now || 0) / max) * 100)}%"></i></div></div>`).join("")}</div>` : ""}`;
 }
 
-function go(view) {
-  S.open = null;
-  S.view = view;
-  if (location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
-  paintRail();
-  paintCol({ arrive: true });
-  window.scrollTo({ top: 0 });
+// ------------------------------------------------------------------ views
+
+function feed() {
+  let top = S.posts.filter((p) => !p.parent);
+  if (S.tab === "shop") top = top.filter((p) => p.author.kind === "company");
+  if (S.tab === "people") top = top.filter((p) => p.author.kind !== "company");
+  return `<div class="hd"><h1>Home</h1></div><div class="tabs">${[["all", "For you"], ["people", "Customers"], ["shop", "The shop"]].map((t) => `<button class="${S.tab === t[0] ? "on" : ""}" data-tab="${t[0]}">${t[1]}</button>`).join("")}</div>${composer("")}${top.slice(0, 80).map(card).join("") || '<div class="empty">No posts yet.</div>'}`;
 }
-
-// ------------------------------------------------------------------ the centre column
-
-async function paintCol({ arrive = false } = {}) {
-  const col = document.getElementById("col");
-  if (S.failed) { col.innerHTML = emptyState({ title: "The account did not load.", text: "Try again in a moment." }); return; }
-  // On a phone the floating write button would sit on top of the reply box, so it steps aside in a thread.
-  document.getElementById("main").classList.toggle("is-thread", Boolean(S.open));
-  if (S.open) { await paintThread(col); return; }
-  if (S.view === "timeline") paintTimeline(col);
-  else if (S.view === "mentions") paintMentions(col);
-  else if (S.view === "trending") paintTrending(col);
-  else if (S.view === "messages") await paintMessages(col);
-  else paintInsights(col);
+function detail(p) {
+  const par = p.parent && S.byId.get(p.parent);
+  return `<div class="hd"><button class="iconbtn" data-back aria-label="Back">${OT.ico("back")}</button><h1>Post</h1></div>${par ? card(par) : ""}
+    <div class="big"><div style="display:flex;gap:12px;align-items:center">${OT.av(p.author.name)}<div class="nm" style="display:block"><b data-user="${esc(handle(p.author))}" style="display:flex;gap:4px;align-items:center;cursor:pointer">${esc(p.author.name)}${p.author.kind === "company" ? TICK : ""}</b><span style="color:var(--ink-2)">@${esc(handle(p.author))}</span></div></div>
+    <div class="tx">${rich(p.text)}</div>${p.image ? `<img class="pimg" src="/${esc(p.image)}" alt="">` : ""}<div class="when">${OT.time(p.at)} · ${OT.day(p.at)}</div>${acts(p)}</div>${composer(p.id)}${thread(p).map(card).join("")}`;
 }
-
-/** One quiet line under the tabs saying what a view holds. The tab already names it, so there is no title. */
-function head(title, sub = "") {
-  return sub ? `<p class="mu-sub" aria-label="${esc(title)}">${esc(sub)}</p>` : "";
+function profile(h) {
+  const list = S.posts.filter((p) => handle(p.author) === h), a = list[0] ? list[0].author : { name: h, kind: "customer" };
+  const isCo = h === CO, cid = a.customer_id;
+  return `<div class="hd"><button class="iconbtn" data-back aria-label="Back">${OT.ico("back")}</button><h1>${esc(a.name)}<small>${list.length} posts</small></h1></div>
+    <div class="prof"><div class="ban" style="${isCo ? `background:#F5F3EF ${banner()} 0 50%/auto 100% repeat-x` : `background:${OT.tint(a.name)}`}"></div><div class="pa">${OT.av(a.name)}${cid ? `<button class="ob" data-cust="${esc(cid)}">${OT.glyph("frontdesk", 18)}Customer page</button>` : ""}</div>
+    <div class="pi"><h2>${esc(a.name)}${isCo ? TICK : ""}</h2><span>@${esc(h)}</span>${isCo ? "<p>Ordinary things, properly thought through.</p>" : ""}</div></div>${list.map(card).join("") || '<div class="empty">No posts yet.</div>'}`;
 }
-
-function paintTimeline(col) {
-  const posts = topLevel();
-  const shown = posts.slice(0, S.shown);
-  col.innerHTML = `${head("Timeline")}${composer()}
-    <ol class="mu-list">${shown.map((p) => row(p)).join("")}</ol>
-    ${posts.length > shown.length ? '<button class="btn ghost mu-older" id="older">Show older</button>' : ""}`;
-  wireComposer(col);
-  wireRows(col);
-  col.querySelector("#older")?.addEventListener("click", () => { S.shown += PAGE; paintTimeline(col); });
-}
-
-function paintMentions(col) {
-  const list = mentions().slice(0, 80);
-  col.innerHTML = `${head("Mentions", "Customers' posts that name the shop, and their replies to it.")}
-    ${list.length ? `<ol class="mu-list">${list.map((p) => row(p, { context: true })).join("")}</ol>`
-    : emptyState({ title: "Nobody has mentioned the shop.", text: "When they do, it lands here." })}`;
-  wireRows(col);
-}
-
-/** One line of the stream: who, when, what, and the counts the record holds. */
-function row(p, { context = false } = {}) {
-  const parent = p.parent ? S.byId.get(p.parent) : null;
-  const talk = talkCount(p.id, S.kids);
-  return `<li class="mu-row${p.author.kind === "company" ? " is-shop" : ""}${S.fresh.has(p.id) ? " is-new" : ""}">
-    <button class="mu-hit" data-open="${esc(p.id)}" aria-label="Open the post by ${esc(p.author.name)}, ${esc(age(p.at, S.now))} ago"></button>
-    <div class="mu-row-body">
-      <p class="mu-byline">${p.author.kind === "company" ? `<span class="mu-mini" aria-hidden="true">${spiral({ size: 14 })}</span>` : ""}<b>${esc(p.author.name)}</b><span>@${esc(p.author.handle)}</span><time>${esc(age(p.at, S.now))}</time>${byLine(p, S.names)}</p>
-      ${context && parent ? `<p class="mu-context">Replying to @${esc(parent.author.handle)}</p>` : ""}
-      <p class="mu-text">${linkify(said(p))}</p>
-      <p class="mu-counts">
-        <span class="react is-static" title="Replies">${glyph("talk", 17)}<b>${talk ? num(talk) : ""}</b></span>
-        ${reactControl(p, "repost", { network: NET, zero: false })}
-        ${reactControl(p, "like", { network: NET, zero: false })}
-      </p>
-    </div></li>`;
-}
-
-/** Handles in a post are coloured, the way a short-post feed shows who is being spoken to. */
-function linkify(text) {
-  return esc(text).replace(/@([a-z0-9_.]+[a-z0-9_])/gi, '<span class="mu-at">@$1</span>');
-}
-
-/** What a record says, in plain words: the text is written by the data and may hold order codes. */
-function said(r) {
-  return plainText(r.text);
-}
-
-function authorAvatar(p, size) {
-  return p.author.kind === "company"
-    ? `<span class="mu-co" style="--s:${size}px" aria-hidden="true">${spiral({ size: Math.round(size * 0.58) })}</span>`
-    : avatar(p.author.name, { size });
-}
-
-function wireRows(col) {
-  col.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openPost(b.dataset.open)));
-}
-
-// ------------------------------------------------------------------ the composer
-
-/** The box at the top of the timeline, or the reply box under an opened post. */
-function composer({ replyTo = null } = {}) {
-  return `<form class="mu-compose${replyTo ? " is-reply" : ""}" ${replyTo ? `data-reply="${esc(replyTo)}"` : ""}>
-    <div class="mu-compose-main">
-      <label class="sr" for="composeText">${replyTo ? "Your reply" : "Your post"}</label>
-      <textarea id="composeText" rows="${replyTo ? 2 : 3}" placeholder="${replyTo ? "Reply as the shop" : "Say it plainly."}">${esc(replyTo ? "" : S.draft)}</textarea>
-      <div class="mu-compose-foot">
-        <span class="mu-ring" aria-hidden="true"><b class="mu-ring-left"></b></span>
-        <span class="mu-left sr" aria-live="polite"></span>
-        <span class="mu-keys"><kbd>⌘</kbd> <kbd>Enter</kbd> ${replyTo ? "replies" : "posts"}</span>
-        <button class="btn primary small" type="submit" disabled>${replyTo ? "Reply" : "Post"}</button>
-      </div>
-    </div>
-  </form>`;
-}
-
-/** The ring fills as the post grows; it turns warm near the limit and shows what is left; past it, the button waits. */
-function wireComposer(scope) {
-  const form = scope.querySelector(".mu-compose");
-  if (!form) return;
-  const box = form.querySelector("textarea");
-  const send = form.querySelector("button[type=submit]");
-  const ring = form.querySelector(".mu-ring");
-  const left = form.querySelector(".mu-ring-left");
-  const said = form.querySelector(".mu-left");
-  function update() {
-    const n = box.value.length;
-    const rest = LIMIT - n;
-    ring.classList.toggle("is-near", rest <= 20 && rest >= 0);
-    ring.classList.toggle("is-over", rest < 0);
-    ring.classList.toggle("is-empty", n === 0);
-    // A plain count in mono: what is used out of 280. It turns warm only near the limit.
-    left.textContent = `${num(n)} / ${LIMIT}`;
-    said.textContent = rest <= 20 ? `${rest} characters left` : "";
-    send.disabled = !box.value.trim() || rest < 0;
-    if (!form.dataset.reply) S.draft = box.value;
-    box.style.height = "auto";
-    box.style.height = `${box.scrollHeight}px`;
+/** The shop's banner: its spiral mark, repeated in the product colours, turned a little each time (a tile that repeats across). */
+function banner() {
+  const C = ["#FF7A33", "#2FA8B8", "#F45BA6", "#6F8F5B", "#FEC93C", "#17181A", "#B9DEF9", "#FF7A33", "#6F8F5B", "#F45BA6"];
+  const d = OT.SPIRAL.match(/d="([^"]+)"/)[1];
+  let g = "";
+  for (let i = 0; i < 10; i++) {
+    const x = 30 + (i % 5) * 60, y = i < 5 ? 42 : 108, r = (i * 47) % 360;
+    g += `<g transform="translate(${x - 21} ${y - 21}) rotate(${r} 21 21) scale(1.75)"><path d="${d}" fill="none" stroke="${C[i]}" stroke-width="3.2" stroke-linecap="round"/></g>`;
   }
-  box.addEventListener("input", update);
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
-  update();
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const text = box.value.trim();
-    send.disabled = true;
-    const res = form.dataset.reply
-      ? await world.call("reply_social_post", { post_id: form.dataset.reply, text })
-      : await world.call("create_social_post", { network: NET, text });
-    if (!res.ok) { send.disabled = false; toast(res.error.message, { tone: "bad" }); return; }
-    burst(send, { count: 11 });
-    // Clear the box first: a refresh leaves a half-typed reply alone, and this one is finished.
-    box.value = "";
-    if (!form.dataset.reply) S.draft = "";
-    toast(form.dataset.reply ? "Replied." : "Posted. Move on a day to see what it did.", { tone: "good" });
-    await refresh();
-    // Open a new post at once: its results strip is where the test is read.
-    if (!form.dataset.reply && res.data?.id) openPost(res.data.id);
-  });
+  return `url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150" viewBox="0 0 300 150">${g}</svg>`)}')`;
 }
-
-// ------------------------------------------------------------------ one post and its conversation
-
-function openPost(id) {
-  S.open = id;
-  paintCol();
-  window.scrollTo({ top: 0 });
+function search() {
+  const q = S.q.toLowerCase();
+  const list = q ? S.posts.filter((p) => `${OT.plain(p.text)} ${p.author.name} @${handle(p.author)}`.toLowerCase().includes(q)) : [];
+  return `<div class="hd"><label class="sr" style="flex:1;position:static">${OT.ico("search")}<input id="cq" type="search" placeholder="Search Mutter" aria-label="Search Mutter" value="${esc(S.q)}"></label></div>${q ? (list.length ? list.slice(0, 60).map(card).join("") : `<div class="empty">Nothing for “${esc(S.q)}”.</div>`) : '<div class="empty">Try a product, a name or a word.</div>'}`;
 }
-
-/** The post large, the post it answers above it, what it did, a reply box, then every reply under it. */
-async function paintThread(col) {
-  const res = await world.call("get_social_post", { post_id: S.open }, { screen: true });
-  if (!res.ok) { col.innerHTML = `${backBar()}${emptyState({ title: "This post has gone.", text: res.error.message })}`; wireBack(col); return; }
-  const p = res.data;
-  const chain = [];
-  for (let up = S.byId.get(p.parent); up; up = S.byId.get(up.parent)) chain.unshift(up);
-  const talk = talkCount(p.id, S.kids) || p.comments.length;
-  const replies = flatten(p.id);
-  col.innerHTML = `${backBar()}
-    ${chain.length ? `<ol class="mu-list mu-chain">${chain.map((c) => row(c)).join("")}</ol>` : ""}
-    <article class="mu-focus${p.author.kind === "company" ? " is-shop" : ""}">
-      <header class="mu-focus-head">${authorAvatar(p, 48)}<span class="mu-who"><b>${authorName(p)}</b><small>@${esc(p.author.handle)}</small>${byLine(p, S.names)}</span></header>
-      <p class="mu-focus-text">${linkify(said(p))}</p>
-      <p class="mu-focus-time"><time>${esc(fullTime(p.at))}</time>${p.text.length ? ` · ${esc(plural(p.text.length, "character"))}` : ""}</p>
-      ${p.author.kind === "customer" ? `<p class="mu-counts mu-focus-react">${reactControl(p, "repost", { network: NET, label: true })}${reactControl(p, "like", { network: NET, label: true })}</p>` : ""}
-      ${outcomeStrip(p, { talk, network: NET, now: S.now })}
-    </article>
-    ${composer({ replyTo: p.id })}
-    ${replies.length ? `<ol class="mu-list mu-replies">${replies.map(({ r, depth }) => `<li class="mu-nest" style="--depth:${Math.min(depth, 3)}"><ol class="mu-list">${row(r)}</ol></li>`).join("")}</ol>`
-    : '<p class="mu-quiet">No replies yet.</p>'}`;
-  fillOutcome(col);
-  wireBack(col);
-  wireComposer(col);
-  wireRows(col);
-}
-
-/** Every reply under a post, depth-first, oldest first, so a conversation reads top to bottom. */
-function flatten(id, depth = 0, out = []) {
-  for (const r of S.kids.get(id) || []) { out.push({ r, depth }); flatten(r.id, depth + 1, out); }
-  return out;
-}
-
-function backBar() {
-  return `<header class="mu-head-back"><button class="btn ghost small" id="back" title="Back (Escape)">${glyph("back", 16)}<span>Back</span></button></header>`;
-}
-
-function wireBack(col) {
-  col.querySelector("#back")?.addEventListener("click", () => { S.open = null; paintCol({ arrive: true }); });
-}
-
-// ------------------------------------------------------------------ trending (the day's news)
-
-/** A trend: the section of the paper it is in, and its headline. Nothing counted that the record does not hold. */
-function trend(n, i) {
-  return `<li><button class="mu-trend" data-news="${esc(n.id)}">
-    <small>${i + 1} · Trending in ${esc(n.section)} · ${esc(age(n.at, S.now))}</small><b>${esc(plainText(n.headline))}</b></button></li>`;
-}
-
-/** The old side box of news is gone: "In the news" is a tab now, so the column stays single and calm. */
-function paintSide() {
-  const side = document.getElementById("side");
-  if (!side) return;
-  const list = S.news.slice(0, 5);
-  side.innerHTML = `<section class="mu-box">
-      <h2 class="mu-box-title">What is happening</h2>
-      ${list.length ? `<ol class="mu-trends">${list.map(trend).join("")}</ol><a class="mu-box-more" href="#trending">Show more</a>`
-    : '<p class="mu-quiet">A quiet day in the papers.</p>'}
-    </section>`;
-  wireTrends(side);
-}
-
-function paintTrending(col) {
-  col.innerHTML = `${head("Trending", "What people are into this week, and what the papers are saying. Open a story to read it, or to say something about it.")}
-    <section class="mu-interest" id="mu-interest" aria-label="What people are into"></section>
-    ${S.news.length ? `<ol class="mu-list mu-trend-list">${S.news.map(trend).join("")}</ol>` : emptyState({ title: "Nothing trending.", text: "The papers have gone quiet." })}`;
-  wireTrends(col);
-  paintInterest(col.querySelector("#mu-interest"));
-}
-
-/**
- * The world's trends (list_trends): interest in each kind of thing against normal (100), and how people feel about
- * the shop. WHY on Mutter: this is the network where talk turns into fashions; the same index moves demand in the
- * simulation, so a rising topic here is a rising category in the shop.
- */
-async function paintInterest(box) {
-  if (!box) return;
-  const res = await world.call("list_trends", { weeks: 2 }, { screen: true });
-  if (!res.ok || !box.isConnected) return;
-  const rows = res.data.trends.slice().sort((a, b) => b.interest_now - a.interest_now);
-  const change = (t) => { const w = t.weeks || []; return w.length > 1 ? t.interest_now - w[w.length - 2].interest : 0; };
-  const op = res.data.opinion;
-  box.innerHTML = `<ol class="mu-list mu-interest-list">${rows.map((t) => `<li class="mu-interest-row"><b>${esc(t.in_words)}</b>
-    <span>${t.interest_now > 105 ? "Talked about more than usual" : t.interest_now < 95 ? "Quieter than usual" : "About as usual"}${change(t) ? `, ${change(t) > 0 ? "up" : "down"} ${Math.abs(change(t))} this week` : ""}</span>
-    <span class="mu-interest-n">${esc(t.interest_now)}</span></li>`).join("")}</ol>
-    ${op ? `<p class="mu-quiet">How people feel about the shop lately: ${op.sentiment > 0.15 ? "warm" : op.sentiment < -0.15 ? "cooler than usual" : "mixed"}, from ${esc(op.reviews)} reviews, ${esc(op.complaints)} complaints and what people posted.</p>` : ""}`;
-}
-
-function wireTrends(scope) {
-  scope.querySelectorAll("[data-news]").forEach((b) => b.addEventListener("click", () => openNews(b.dataset.news)));
-}
-
-/** The story behind a trend, with a way to post about it. */
-async function openNews(id) {
-  const res = await world.call("get_news_item", { id }, { screen: true });
-  if (!res.ok) { toast(res.error.message, { tone: "bad" }); return; }
-  const n = res.data;
-  const body = node(`<div class="mu-story">
-    <p class="mu-story-section">${esc(n.section)} · ${esc(fullTime(n.at))}</p>
-    <h3 class="mu-story-head">${esc(plainText(n.headline))}</h3>
-    <p class="mu-story-text">${esc(plainText(n.story))}</p>
-    <button class="btn primary" data-say><span>Say something about it</span></button>
-  </div>`);
-  const over = slideOver({ title: "In the news", body });
-  body.querySelector("[data-say]")?.addEventListener("click", () => {
-    over.close();
-    S.draft = `On "${plainText(n.headline)}": `.slice(0, LIMIT);
-    go("timeline");
-    requestAnimationFrame(() => { const box = document.getElementById("composeText"); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } });
-  });
-}
-
-// ------------------------------------------------------------------ messages
-
-async function paintMessages(col) {
-  if (!S.convos.length) {
-    col.innerHTML = `${head("Messages")}${newMessageBar()}${emptyState({ title: "No messages.", text: "Nobody has written to the shop privately here yet." })}`;
-    wireNewMessage(col);
-    return;
+function messages() {
+  if (S.thread) {
+    const them = S.convos.find((c) => c.thread === S.thread)?.with || S.msgs.find((m) => m.author.kind === "customer")?.author || { name: "A customer", handle: "" };
+    return `<div class="hd"><button class="iconbtn" data-back aria-label="Back">${OT.ico("back")}</button><h1>${esc(them.name)}<small>${them.handle ? `@${esc(them.handle)}` : ""}</small></h1></div>
+      <div class="msg">${S.msgs.map((m) => `<div class="bub${m.author.kind === "company" ? " me" : ""}">${esc(OT.plain(m.text))}<small>${OT.rel(m.at)}</small></div>`).join("")}</div>
+      <form class="dmform" id="dmform"><textarea id="dmtext" maxlength="${LIMIT}" placeholder="Write back as the shop" aria-label="Message"></textarea><button class="pill" type="submit" disabled>Send</button></form>${S.said ? `<p class="err" role="status">${esc(S.said)}</p>` : ""}`;
   }
-  if (!S.thread || !S.convos.some((c) => c.thread === S.thread)) S.thread = S.convos[0].thread;
-  col.innerHTML = `${head("Messages")}${newMessageBar()}<div class="mu-dm">
-    <ol class="mu-dm-list">${S.convos.map((c) => `<li><button class="mu-dm-row${c.thread === S.thread ? " is-on" : ""}${c.answered ? "" : " is-waiting"}" data-thread="${esc(c.thread)}">
-      ${avatar(c.who.name, { size: 36 })}<span class="mu-who"><b>${esc(c.who.name)}</b><small>${esc(plainText(c.last_text))}</small></span><time>${esc(age(c.last_at, S.now))}</time></button></li>`).join("")}</ol>
-    <section class="mu-dm-pane" id="dmPane">${skeleton(3)}</section></div>`;
-  col.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => {
-    S.thread = b.dataset.thread;
-    col.querySelectorAll("[data-thread]").forEach((x) => x.classList.toggle("is-on", x === b));
-    col.querySelector(".mu-dm").classList.add("is-reading");
-    paintDm();
-  }));
-  wireNewMessage(col);
-  await paintDm();
+  const people = [...new Map(S.posts.filter((p) => p.author.kind === "customer").map((p) => [p.author.handle, p.author])).values()].slice(0, 30);
+  return `<div class="hd"><h1>Messages</h1></div>
+    ${S.compose ? `<form class="newm" id="newm"><input name="handle" list="people" autocomplete="off" placeholder="To: a handle" aria-label="To" required><datalist id="people">${people.map((a) => `<option value="${esc(a.handle)}">${esc(a.name)}</option>`).join("")}</datalist><textarea name="text" rows="3" maxlength="${LIMIT}" placeholder="Write as the shop" aria-label="Message" required></textarea><div class="row" style="display:flex;justify-content:flex-end;gap:10px"><button class="ob" type="button" data-nomsg>Not now</button><button class="pill" type="submit">Send</button></div>${S.said ? `<p class="err" role="status">${esc(S.said)}</p>` : ""}</form>`
+      : '<div style="padding:12px 16px;border-bottom:1px solid var(--rule)"><button class="ob" data-newmsg>New message</button></div>'}
+    ${S.convos.slice(0, 60).map((c) => `<button class="thr" data-thread="${esc(c.thread)}">${OT.av(c.with.name)}<span><b>${esc(c.with.name)} <span style="color:var(--ink-2);font-weight:400">@${esc(c.with.handle || "")} · ${OT.ago(c.last_at)}</span></b><span class="l">${esc(OT.plain(c.last_text || ""))}</span></span></button>`).join("") || '<div class="empty">No messages.</div>'}`;
 }
 
-/** The "New message" button above the conversations. */
-function newMessageBar() {
-  return `<div class="mu-dm-bar"><button class="btn small" id="newMsg">${glyph("plus", 16)}<span>New message</span></button></div>`;
+function render(keepFocus) {
+  nav();
+  if (!keepFocus) right();
+  const p = S.post && S.byId.get(S.post);
+  $("col").innerHTML = p ? detail(p) : S.user ? profile(S.user) : S.view === "search" ? search() : S.view === "profile" ? profile(CO) : S.view === "messages" ? messages() : feed();
+  OT.arrive($("col"), "article.p", (el) => el.dataset.open, `${S.view}|${S.post}|${S.user}|${S.tab}`);
+  if (keepFocus) { const i = $(keepFocus); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } } else $("col").scrollTop = 0;
 }
 
-function wireNewMessage(col) {
-  col.querySelector("#newMsg")?.addEventListener("click", openNewMessage);
+// ------------------------------------------------------------------ doing things
+
+/** Like or repost: the real tool. "Already done" is the world agreeing with the button, not an error. */
+async function react(kind, id, btn) {
+  btn.disabled = true;
+  const r = await call(kind === "rep" ? "repost_social_post" : "like_social_post", { post_id: id });
+  const already = r.error?.code === "already_done";
+  if (!r.ok && !already) { btn.disabled = false; OT.toast(r.error.message); return; }
+  S.mine[kind === "rep" ? "rep" : "like"][id] = true;
+  const p = S.byId.get(id);
+  if (p && r.ok) { if (kind === "rep") p.reposts = r.data.reposts; else p.likes = r.data.likes; }
+  render("none");
+  if (kind === "rep") OT.toast("Reposted.");
 }
 
-/** People who have posted, replied or mentioned the shop, newest first, one row each. */
-function knownCustomers() {
-  const seen = new Map();
-  for (const r of S.records) if (r.author.kind === "customer" && !seen.has(r.author.handle)) seen.set(r.author.handle, r.author);
-  return [...seen.values()];
-}
-
-/** Starts a conversation with a customer by handle: pick someone who has been in touch, or type a handle. */
-function openNewMessage() {
-  const people = knownCustomers().slice(0, 40);
-  const body = node(`<form class="mu-newmsg">
-    <label class="field"><span>To</span><input class="input" name="handle" list="muHandles" autocomplete="off" placeholder="Pick someone or type a handle">
-      <datalist id="muHandles">${people.map((a) => `<option value="${esc(a.handle)}">${esc(a.name)}</option>`).join("")}</datalist></label>
-    ${people.length ? `<ul class="mu-people" aria-label="People who have been in touch">${people.slice(0, 8).map((a) => `<li><button type="button" class="mu-person" data-handle="${esc(a.handle)}">${avatar(a.name, { size: 26 })}<span>${esc(a.name)}</span></button></li>`).join("")}</ul>` : ""}
-    <label class="field"><span>Message</span><textarea class="textarea" rows="4" maxlength="${LIMIT}" placeholder="Write as the shop"></textarea></label>
-    <div class="mu-newmsg-foot"><span class="muted small">Sent as the shop.</span>
-      <button class="btn primary" type="submit" disabled><span>Send</span></button></div>
-  </form>`);
-  const over = slideOver({ title: "New message", body });
-  const handle = body.querySelector("input");
-  const text = body.querySelector("textarea");
-  const send = body.querySelector("button[type=submit]");
-  const ready = () => { send.disabled = !handle.value.trim() || !text.value.trim(); };
-  handle.addEventListener("input", ready);
-  text.addEventListener("input", ready);
-  body.querySelectorAll(".mu-person").forEach((b) => b.addEventListener("click", () => { handle.value = b.dataset.handle; ready(); text.focus(); }));
-  body.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    send.disabled = true;
-    const res = await world.call("send_social_message", { network: NET, handle: handle.value.trim().replace(/^@/, ""), text: text.value.trim() });
-    if (!res.ok) { ready(); toast(res.error.message, { tone: "bad" }); return; }
-    burst(send);
-    over.close();
-    toast("Message sent.", { tone: "good" });
-    await refresh();
-    // Open the new conversation once the list holds it (a read in flight may not have seen it yet).
-    if (res.data?.thread && S.convos?.some((c) => c.thread === res.data.thread)) S.thread = res.data.thread;
-    go("messages");
-  });
-}
-
-async function paintDm() {
-  const pane = document.getElementById("dmPane");
-  if (!pane) return;
-  const res = await world.call("list_social_messages", { thread: S.thread }, { screen: true });
-  if (!res.ok) { pane.innerHTML = emptyState({ title: "This conversation has gone.", text: res.error.message }); return; }
-  const msgs = res.data.messages;
-  const them = msgs.find((m) => m.author.kind === "customer")?.author || S.convos?.find((c) => c.thread === S.thread)?.who || { name: "A customer", handle: "" };
-  pane.innerHTML = `<header class="mu-dm-head"><button class="btn small icon-only ghost mu-dm-back" aria-label="Back to all messages">${glyph("back", 18)}</button>
-      <span class="mu-who"><b>${esc(them.name)}</b><small>${them.handle ? `@${esc(them.handle)}` : ""}</small></span></header>
-    <ol class="mu-lines">${msgs.map((m) => `<li class="mu-line${m.author.kind === "company" ? " is-shop" : ""}${S.fresh.has(m.id) ? " is-new" : ""}">
-      <span class="mu-line-who">${m.author.kind === "company" ? "Shop" : esc(them.name.split(" ")[0])}</span><p>${esc(plainText(m.text))}</p><time>${esc(age(m.at, S.now))}</time></li>`).join("")}</ol>
-    <form class="mu-dm-form"><label class="sr" for="dmText">Message</label><textarea id="dmText" rows="1" maxlength="${LIMIT}" placeholder="Write back as the shop"></textarea><button class="btn small primary" type="submit" disabled><span>Send</span></button></form>`;
-  const lines = pane.querySelector(".mu-lines");
-  lines.scrollTop = lines.scrollHeight;
-  pane.querySelector(".mu-dm-back").addEventListener("click", () => pane.closest(".mu-dm").classList.remove("is-reading"));
-  const form = pane.querySelector("form");
-  const box = form.querySelector("textarea");
-  const send = form.querySelector("button");
-  box.addEventListener("input", () => { send.disabled = !box.value.trim(); });
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); } });
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    send.disabled = true;
-    const r = await world.call("send_social_message", { thread: S.thread, text: box.value.trim() });
-    if (!r.ok) { send.disabled = false; toast(r.error.message, { tone: "bad" }); return; }
-    burst(send);
-    await refresh();
-    document.querySelector(".mu-dm")?.classList.add("is-reading");
-  });
-}
-
-// ------------------------------------------------------------------ how the account is doing
-
-function paintInsights(col) {
-  if (!S.stats?.ok) {
-    col.innerHTML = emptyState({ title: "No numbers yet.", text: "They appear once a day has been counted." });
-    return;
-  }
-  const days = S.stats.data[NET].days.slice().reverse();
-  const sum = (n, k, off = 0) => days.slice(Math.max(0, days.length - n - off), days.length - off).reduce((a, d) => a + d[k], 0);
-  const lines = [
-    { label: "Followers", value: S.stats.data[NET].followers_now, was: days.length > 7 ? days[days.length - 8].followers : null, note: "a week ago" },
-    { label: "Saw a post, last 7 days", value: sum(7, "reach"), was: sum(7, "reach", 7), note: "the week before" },
-    { label: "Likes, reposts and replies, last 7 days", value: sum(7, "engagement"), was: sum(7, "engagement", 7), note: "the week before" },
-    { label: "Posts, last 30 days", value: sum(30, "posts"), was: sum(30, "posts", 30), note: "the month before" },
-  ];
-  col.innerHTML = `
-    <ul class="mu-ins">${lines.map((l) => `<li><span class="mu-ins-label">${esc(l.label)}</span><b class="big-num">${whole(l.value)}</b>
-      ${l.was == null ? "" : `<small>${l.value === l.was ? "same as" : `${l.value > l.was ? "+" : "−"}${esc(num(Math.abs(l.value - l.was)))} on`} ${esc(l.note)}</small>`}</li>`).join("")}</ul>
-    <section class="mu-chart"><h2 class="mu-chart-title">Followers</h2>${chart({ rows: days, key: "followers", kind: "line", label: "Followers" })}</section>
-    <section class="mu-chart"><h2 class="mu-chart-title">People who saw a post, each day</h2>${chart({ rows: days, key: "reach", kind: "bars", label: "Reach" })}</section>
-    <section class="mu-chart"><h2 class="mu-chart-title">Likes, reposts and replies, each day</h2>${chart({ rows: days, key: "engagement", kind: "bars", label: "Likes, reposts and replies" })}</section>`;
-  wireCharts(col);
-}
-
-// ------------------------------------------------------------------ staying live
-
-let refreshing = null;
-let again = false;
-
-/**
- * Pulls the world again and redraws; whatever is new drops in at the top (see .is-new in app.css).
- * WHY the queue: a day passing fires both ot:day and onChange, and two reads at once would race.
- */
-async function refresh() {
-  if (refreshing) { again = true; return refreshing; }
-  refreshing = redraw().finally(() => { refreshing = null; if (again) { again = false; refresh(); } });
-  return refreshing;
-}
-
-async function redraw() {
-  const typing = document.activeElement?.id === "composeText" ? document.activeElement.value : null;
+async function send(button, replyTo) {
+  const ta = $("ta"), text = ta.value.trim();
+  if (!text) return;
+  button.disabled = true;
+  const r = replyTo ? await call("reply_social_post", { post_id: replyTo, text }) : await call("create_social_post", { network: NET, text, ...(S.photo ? { image: S.photo.path } : {}) });
+  if (!r.ok) { S.said = r.error.message; button.disabled = false; render("ta"); return; }
+  S.said = ""; if (!replyTo) { S.draft = ""; S.photo = null; S.photoOpen = false; }
   await load();
-  paintRail();
-  // Never wipe what someone is typing in a reply because something else happened.
-  if (typing && S.open) return;
-  await paintCol();
-  paintSide();
-  const arrivals = S.arrived.filter((r) => r.author.kind === "customer");
-  if (arrivals.length) toast(arrivals.length === 1 ? "Someone has said something to the shop." : `${plural(arrivals.length, "new mention")}.`);
+  render();
+  OT.toast(replyTo ? "Reply posted." : "Posted.");
 }
 
-/**
- * The keyboard, as in Letterbox. Keys act only when you are not typing (Escape leaves the box).
- *   J or Down: next post   K or Up: previous   Enter: open it   Escape: back   N: write a post   R: reply to the open post
- */
-document.addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".over")) return;
-  if (e.target.closest?.("input, textarea, select")) {
-    if (e.key === "Escape") e.target.blur();
-    return;
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-photo],[data-pickph],[data-nophoto],[data-user],[data-like],[data-rep],[data-share],[data-open],[data-view],[data-tab],[data-back],[data-post],[data-story],[data-cust],[data-compose],[data-thread],[data-newmsg],[data-nomsg]");
+  if (!t) return;
+  const d = t.dataset;
+  e.stopPropagation();
+  if ("photo" in d) { S.draft = $("ta") ? $("ta").value : S.draft; S.photoOpen = !S.photoOpen; render("none"); return; }
+  if (d.pickph !== undefined) { S.draft = $("ta") ? $("ta").value : S.draft; S.photo = S.photos[Number(d.pickph)]; S.photoOpen = false; render("none"); return; }
+  if ("nophoto" in d) { S.draft = $("ta") ? $("ta").value : S.draft; S.photo = null; render("none"); return; }
+  if (d.user) { S.user = d.user; S.post = null; OT.setHash({ user: d.user }); render(); return; }
+  if (d.like) { react("like", d.like, t); return; }
+  if (d.rep) { react("rep", d.rep, t); return; }
+  if ("share" in d) { OT.toast("Link copied."); return; }
+  if (d.story) { OT.open("news", { story: d.story }); return; }
+  if (d.cust) { OT.open("frontdesk", { customer: d.cust }); return; }
+  if (d.open) { S.post = d.open; S.user = null; S.said = ""; OT.setHash({ post: d.open }); render(); return; }
+  if (d.view) { S.view = d.view; S.post = null; S.user = null; S.thread = null; S.compose = false; S.said = ""; OT.setHash({ view: d.view }); render(); return; }
+  if (d.tab) { S.tab = d.tab; render(); return; }
+  if ("back" in d) { S.post = null; S.user = null; S.thread = null; OT.setHash({ view: S.view }); render(); return; }
+  if ("compose" in d) { S.view = "home"; S.post = null; S.user = null; render(); $("ta").focus(); return; }
+  if ("post" in d) { send(t, d.post); return; }
+  if (d.thread) { S.thread = d.thread; await load(); render(); const l = $("col"); l.scrollTop = l.scrollHeight; return; }
+  if ("newmsg" in d) { S.compose = true; render(); return; }
+  if ("nomsg" in d) { S.compose = false; render(); }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "ta") {
+    if (!document.querySelector("[data-post]:not([data-post=''])")) S.draft = e.target.value;
+    const b = document.querySelector("[data-post]");
+    if (b) b.disabled = !e.target.value.trim();
+    const c = $("cnt"); if (c) c.textContent = e.target.value.length > LIMIT - 40 ? `${LIMIT - e.target.value.length}` : "";
   }
-  const hits = [...document.querySelectorAll("#col .mu-hit")];
-  const at = hits.indexOf(document.activeElement);
-  const step = (d) => {
-    const next = hits[at < 0 ? 0 : Math.max(0, Math.min(hits.length - 1, at + d))];
-    if (!next) return;
-    next.focus({ preventScroll: true });
-    next.closest("li").scrollIntoView({ block: "nearest" });
-  };
-  const keys = {
-    j: () => step(1), ArrowDown: () => step(1), k: () => step(-1), ArrowUp: () => step(-1),
-    n: writePost, r: () => document.getElementById("composeText")?.focus(),
-    Escape: () => { if (S.open) { S.open = null; paintCol(); } },
-  };
-  const run = keys[e.key];
-  if (!run || (e.key === "r" && !S.open)) return;
+  if (e.target.id === "dmtext") { const b = document.querySelector("#dmform button"); if (b) b.disabled = !e.target.value.trim(); }
+  if (e.target.id === "rq" || e.target.id === "cq") { S.q = e.target.value; S.view = "search"; S.post = null; S.user = null; render(e.target.id); }
+});
+document.addEventListener("submit", async (e) => {
   e.preventDefault();
-  run();
+  const f = e.target;
+  const btn = f.querySelector("[type=submit]");
+  btn.disabled = true;
+  if (f.id === "dmform") {
+    const r = await call("send_social_message", { thread: S.thread, text: $("dmtext").value.trim() });
+    S.said = r.ok ? "" : r.error.message;
+    await load(); render();
+  }
+  if (f.id === "newm") {
+    const fd = new FormData(f);
+    const r = await call("send_social_message", { network: NET, handle: String(fd.get("handle")).trim().replace(/^@/, ""), text: String(fd.get("text")).trim() });
+    if (!r.ok) { S.said = r.error.message; btn.disabled = false; render(); return; }
+    S.said = ""; S.compose = false;
+    await load();
+    if (r.data?.thread) S.thread = r.data.thread;
+    await load(); render();
+    OT.toast("Message sent.");
+  }
 });
 
-window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (VIEWS.some((v) => v.id === id)) go(id); });
+function route() {
+  const h = OT.hash();
+  S.post = h.get("post"); S.user = h.get("user"); S.q = h.get("q") || ""; S.view = h.get("view") || (S.q ? "search" : "home");
+  render();
+}
 
-wireReactions(world);
-document.getElementById("col").innerHTML = skeleton(8);
+S.photos = await loadPhotos();
 await load();
-paintRail();
-await paintCol({ arrive: true });
-paintSide();
+addEventListener("hashchange", route);
+route();
 
-document.addEventListener("ot:day", (e) => { if (!e.detail?.partial) refresh(); });
-world.onChange((change) => { if (change.reset || change.entries.some((e) => !isScreenRead(e))) refresh(); });
+// Redraw when the world changes, unless someone is in the middle of typing.
+keepLive(load, () => { const a = document.activeElement; if (!(a && /TEXTAREA|INPUT/.test(a.tagName) && a.value)) render(a && a.id && a.tagName === "INPUT" ? a.id : undefined); });

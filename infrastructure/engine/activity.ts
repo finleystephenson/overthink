@@ -221,6 +221,7 @@ const TOOLS: EngineTool[] = [
         body: str,
         order_number: str,
         topic: str,
+        thread_id: str,
       },
       ['subject', 'body'],
     ),
@@ -237,8 +238,21 @@ const TOOLS: EngineTool[] = [
       const body = text(i, 'body', 'what the email says');
       const order = optional(i, 'order_number');
       const customerId = customer === null ? null : String(customer['id']);
+      // An answer to a letter we sent, in a conversation that began as a customer contact, puts that same contact back to
+      // "waiting" (so the help desk shows it on the same ticket) instead of raising a new one.
+      const replyTo = optional(i, 'thread_id');
+      const again =
+        replyTo !== null && mailbox === 'hello'
+          ? (list(ctx.st, 'contacts') as Array<Record<string, unknown>>).find((c) => c['id'] === replyTo)
+          : undefined;
+      if (again !== undefined) {
+        again['outcome'] = 'waiting';
+        delete again['answered_at'];
+      }
       const contact =
-        mailbox === 'hello'
+        again !== undefined
+          ? again
+          : mailbox === 'hello'
           ? raiseContact(ctx, {
               customerId,
               channel: 'email',
@@ -249,10 +263,14 @@ const TOOLS: EngineTool[] = [
           : null;
       const emails = list(ctx.st, 'emails');
       const id = nextIn(emails, 'EM', 6);
+      // An answer to a letter we sent joins that conversation (only if the conversation is really in this mailbox).
+      const wanted = optional(i, 'thread_id');
+      const inThread =
+        wanted !== null && emails.some((e) => e['thread_id'] === wanted && e['mailbox'] === mailbox);
       emails.push({
         id,
         key: `activity|${id}`,
-        thread_id: contact === null ? id : contact['id'],
+        thread_id: inThread ? wanted : contact === null ? id : contact['id'],
         mailbox,
         folder: 'inbox',
         from: {name: fromName, address: fromAddress},

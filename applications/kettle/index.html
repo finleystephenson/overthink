@@ -2,40 +2,28 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kettle · Staff chat · Overthought &amp; Co.</title>
-<link rel="icon" href="../lib/mark.svg" type="image/svg+xml">
-<!-- Apply the saved theme before anything paints, so there is no flash of the wrong one. -->
-<script>try { const t = localStorage.getItem("ot-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600&family=Geist+Mono:wght@400;500&family=Geist:wght@400;500&display=swap">
-<link rel="stylesheet" href="../lib/premium.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Kettle · Overthought &amp; Co.</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="../lib/site/fonts/fonts.css">
+<link rel="stylesheet" href="../lib/site/kit.css">
+<link rel="stylesheet" href="../lib/site-kit/people.css">
 <link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="team.css">
+<link rel="stylesheet" href="../lib/site-kit/phone.css">
+
 </head>
-<body class="ket-body">
-<!-- As in any team chat: channels and private conversations on the left, the conversation, a thread at the side. -->
-<main class="ket" id="main">
-  <nav class="side" id="side" aria-label="Channels and people">
-    <p class="rail-h">Team</p>
-    <ul class="rail-list" id="team-rail"></ul>
-    <p class="rail-h">Channels</p>
-    <ul class="rail-list" id="channels"></ul>
-    <p class="rail-h">Private conversations</p>
-    <ul class="rail-list" id="dms"></ul>
-    <p class="rail-h" id="shift-h">In today</p>
-    <ul class="rail-list shift" id="shift"></ul>
-  </nav>
-  <div class="ket-scrim" id="scrim" hidden></div>
-  <section class="convo" id="convo" aria-label="Conversation">
-    <header class="convo-head" id="convo-head"></header>
-    <div class="stream" id="stream" tabindex="-1"></div>
-    <form class="composer" id="composer" autocomplete="off"></form>
-  </section>
-  <section class="team-view" id="team-view" aria-label="Team" hidden></section>
-  <aside class="thread" id="thread" aria-label="Thread" hidden></aside>
-</main>
+<body>
+<div class="k">
+  <header class="top"><button class="iconbtn menu mobile-only" id="menu" aria-label="Channels"></button><label class="srch" id="srchL"><span id="sIco"></span><input id="q" type="search" placeholder="Search Overthought &amp; Co." aria-label="Search messages"></label><span class="me"><span>Mrs Hudson</span><span class="av" id="meAv"></span></span></header>
+  <div class="body" id="body">
+    <nav class="side" id="side" aria-label="Channels"></nav>
+    <div class="ndm" id="ndm" hidden><label>To <input id="ndmIn" placeholder="A colleague's name" aria-label="To"></label></div>
+    <section class="main" id="main"></section>
+    <aside class="thread" id="thread" aria-label="Thread"></aside>
+  </div>
+</div>
+<script src="../lib/site/when.js"></script>
+<script src="../lib/site/kit.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

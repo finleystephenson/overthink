@@ -1,979 +1,579 @@
-// Letterbox: the company's email. Boxes and folders on the left, the letters in one folder in the middle,
-// the open conversation on the right. Every read and every action is a real engine tool, so an outside AI
-// sending or filing mail shows up here as it happens.
-//
-// Address bar (used by other apps to link here, Front Desk among them):
-//   ?mailbox=hello&folder=inbox&thread=TH-CONV-8006&email=EM-001240&q=blip
-// Every part is optional. `thread` (with `mailbox`) or `email` opens that conversation.
-import { startApp, esc, avatar, emptyState, skeleton, toast, timeParts, daysBetween, countTo, pulse, reducedMotion } from "../lib/ui.js";
-import { isScreenRead } from "../lib/client.js";
-import { plainText, plainRef } from "../lib/plain.js";
-import { recordChip, wireRecordChips } from "../lib/records.js";
+// Letterbox: the company's email, to the look of tools/letterbox.html on the public site, working on the live sandbox.
+// Every list, thread and record is read through the shared client (lib/client.js); every action is a real tool call, so
+// people write back (the walk-in voices answer a few seconds after a reply). Codes are never shown: OT.plain makes words.
+// State lives in the URL hash (#mb=hello&f=inbox&t=THREAD or #q=order 14887), so other apps can link straight in.
+import { getClient } from "../lib/client.js";
+import { createPeople } from "../lib/site-kit/people.js";
 
-const APP_ID = "letterbox";
-const { world, app } = await startApp({ id: APP_ID });
-document.title = `${app.name} · Overthought & Co.`;
+(function () {
+  var world = getClient();
+  // Records fetched on demand (orders, cases, customers); same shapes as the engine's get_order / get_case / get_customer.
+  var D = { orders: {}, cases: {}, customers: {}, suppliers: [] };
+  var P = OT.plain;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var ME = 'fezziwig';
 
-const SHARED = ["hello", "orders", "suppliers", "accounts", "press"];
-const FOLDERS = [
-  { id: "inbox", name: "Inbox" },
-  { id: "sent", name: "Sent" },
-  { id: "drafts", name: "Drafts" },
-  { id: "junk", name: "Junk" },
-  { id: "archive", name: "Archive" },
-  { id: "bin", name: "Bin" },
-];
-const PAGE = 50;
-const OUR_DOMAIN = "@overthought.example";
+  // Mailboxes: the shared ones first, then the people who have shared theirs.
+  var BOXES = [
+    { id: 'hello', name: 'hello@', full: 'hello@overthought.example', icon: 'inbox' },
+    { id: 'orders', name: 'orders@', full: 'orders@overthought.example', icon: 'box' },
+    { id: 'suppliers', name: 'suppliers@', full: 'suppliers@overthought.example', icon: 'truck' },
+    { id: 'accounts', name: 'accounts@', full: 'accounts@overthought.example', icon: 'pound' },
+    { id: 'press', name: 'press@', full: 'press@overthought.example', icon: 'paper' },
+    { id: 'fezziwig', name: 'Mr Fezziwig', full: 'fezziwig@overthought.example', person: 'MF' },
+    { id: 'cratchit', name: 'Bob Cratchit', full: 'cratchit@overthought.example', person: 'BC' },
+    { id: 'scrooge', name: 'Ebenezer Scrooge', full: 'scrooge@overthought.example', person: 'ES' },
+    { id: 'toad', name: 'Mr Toad', full: 'toad@overthought.example', person: 'MT' }
+  ];
+  var FOLDERS = [['inbox', 'Inbox'], ['sent', 'Sent'], ['junk', 'Junk']];
+  var ICONS = {
+    inbox: '<path d="M4 13.5 6.3 6a2 2 0 0 1 1.9-1.4h7.6A2 2 0 0 1 17.7 6l2.3 7.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20"/>',
+    box: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/>',
+    truck: '<path d="M3 6.5h11v9H3zM14 10h4l3 3v2.5h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
+    pound: '<path d="M16.5 6.8A3.8 3.8 0 0 0 9.5 8.8V19M7 19h10M7 13h7"/>',
+    paper: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+    sent: '<path d="M4 12 20 4l-4 16-4-6.5Z"/><path d="m12 13.5 8-9.5"/>',
+    truck2: '<path d="M3 6.5h11v9H3zM14 10h4l3 3v2.5h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
+    junk: '<circle cx="12" cy="12" r="8"/><path d="m6.5 6.5 11 11"/>',
+    order: '<path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/>',
+    case: '<path d="M5 7h14v12H5z"/><path d="M9 7V5h6v2M5 12h14"/>',
+    person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5"/>',
+    reply: '<path d="M10 7 4 12l6 5"/><path d="M4 12h9a7 7 0 0 1 7 7"/>',
+    fwd: '<path d="m14 7 6 5-6 5"/><path d="M20 12h-9a7 7 0 0 0-7 7"/>'
+  };
+  var ico = function (k, cls) { return '<svg class="ico ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[k] + '</svg>'; };
+  var SPIRAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C12.49 2.11 14.02 2.3 14.93 2.65C15.84 3.01 16.73 3.52 17.47 4.12C18.22 4.72 18.9 5.47 19.42 6.25C19.94 7.03 20.35 7.92 20.61 8.8C20.87 9.68 20.98 10.63 20.97 11.53C20.95 12.43 20.78 13.35 20.5 14.18C20.22 15.01 19.79 15.82 19.28 16.52C18.78 17.21 18.14 17.84 17.47 18.33C16.79 18.83 16.01 19.23 15.24 19.49C14.47 19.75 13.63 19.9 12.83 19.91C12.04 19.93 11.21 19.82 10.47 19.6C9.72 19.38 8.99 19.04 8.36 18.62C7.73 18.2 7.16 17.66 6.7 17.08C6.24 16.51 5.86 15.84 5.6 15.18C5.34 14.51 5.19 13.78 5.15 13.09C5.1 12.39 5.18 11.67 5.34 11.02C5.5 10.36 5.78 9.72 6.12 9.16C6.46 8.6 6.91 8.09 7.39 7.67C7.87 7.26 8.43 6.91 9 6.67C9.56 6.42 10.18 6.27 10.77 6.21C11.36 6.15 11.98 6.19 12.54 6.31C13.1 6.43 13.65 6.65 14.13 6.92C14.62 7.19 15.06 7.56 15.42 7.95C15.79 8.34 16.16 9.05 16.31 9.27" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
 
-// Small drawings for this app only (24-unit, round strokes), so the rail reads at a glance without words.
-const ICONS = {
-  inbox: '<path d="M3.5 13.5 6 5.5h12l2.5 8V19H3.5Z"/><path d="M3.5 13.5H9a3 3 0 0 0 6 0h5.5"/>',
-  sent: '<path d="M20.5 3.5 10 14"/><path d="M20.5 3.5 14 20.5l-4-6.5-6.5-4Z"/>',
-  drafts: '<path d="M14.5 5.5l4 4L8 20H4v-4Z"/><path d="M12.5 7.5l4 4"/>',
-  junk: '<circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/>',
-  bin: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10.5 11v5.5M13.5 11v5.5"/>',
-  forward: '<path d="M14.5 6 20 11.5 14.5 17"/><path d="M20 11.5h-9.5A6.5 6.5 0 0 0 4 18v1"/>',
-  archive: '<rect x="3.5" y="4.5" width="17" height="5" rx="1.2"/><path d="M5 9.5V19.5h14V9.5M10 13h4"/>',
-  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
-  reply: '<path d="M9.5 6 4 11.5 9.5 17"/><path d="M4 11.5h9.5a6.5 6.5 0 0 1 6.5 6.5v1"/>',
-  unread: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>',
-  menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
-  close: '<path d="M6 6l12 12M18 6 6 18"/>',
-  undo: '<path d="M9 7 4.5 11.5 9 16"/><path d="M4.5 11.5H14a5.5 5.5 0 0 1 0 11h-2"/>',
-  // The shared boxes each get a picture: a speech bubble for hello, a parcel, a lorry, a coin, a newspaper.
-  hello: '<path d="M5 13.5c0-4 3.1-7 7-7s7 3 7 7-3.1 6-7 6c-1 0-2-.2-2.9-.5L5 20l1-3.6A6.3 6.3 0 0 1 5 13.5Z"/><path d="M9.5 13.5h.01M12 13.5h.01M14.5 13.5h.01" stroke-width="2.6"/>',
-  orders: '<path d="M4 8 12 4l8 4v8.5l-8 4-8-4Z"/><path d="M4 8l8 4 8-4M12 12v8.5M8 6l8 4"/>',
-  suppliers: '<path d="M2.5 6.5h11v9h-11ZM13.5 9.5h4l3 3.5v2.5h-7"/><circle cx="6.5" cy="17" r="1.8"/><circle cx="17" cy="17" r="1.8"/>',
-  accounts: '<circle cx="12" cy="12" r="8"/><path d="M14.5 8.8a2.6 2.6 0 0 0-4.6 1.6V15.5M8.5 12.5h4.5M8.5 15.5h7"/>',
-  press: '<path d="M4.5 5.5h12v13a1.5 1.5 0 0 0 3 0V9h-3"/><path d="M7.5 9h6M7.5 12h6M7.5 15h4"/>',
-  order: '<path d="M5 8h14l-1.2 11.5H6.2Z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',
-  customer: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
-  case: '<path d="M5 9.5c0-.8.7-1.5 1.5-1.5h11c.8 0 1.5.7 1.5 1.5V18c0 .8-.7 1.5-1.5 1.5h-11C5.7 19.5 5 18.8 5 18Z"/><path d="M9.5 8V6a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M5 13h14"/>',
-  po: '<path d="M6.5 3.5h8l3 3v14h-11Z"/><path d="M9 10h6M9 13.5h6M9 17h3.5"/>',
-  supplier: '<path d="M3.5 20V10l5 3V10l5 3V7.5l7 3.5V20Z"/>',
-  campaign: '<path d="M4 10v4h3l7 4.5v-13L7 10Z"/><path d="M17.5 9a4 4 0 0 1 0 6"/>',
-  ledger: '<path d="M5 4.5h11.5a2 2 0 0 1 2 2v13H7a2 2 0 0 1-2-2Z"/><path d="M5 17.5a2 2 0 0 1 2-2h11.5"/>',
-  contact: '<path d="M5 18V9a7 7 0 0 1 14 0v9"/><path d="M3.5 13h3v5h-3ZM17.5 13h3v5h-3Z"/>',
-};
-
-/** One of this app's drawings as an inline svg. */
-function ico(name, size = 18) {
-  return `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
-}
-
-const $ = (id) => document.getElementById(id);
-const main = $("main");
-const rail = $("rail");
-const listPane = $("list-pane");
-const readPane = $("read-pane");
-
-// Everything the screen knows. Redrawn from the world after every change; only edited by hand to make an
-// action feel instant before the world answers.
-const S = {
-  tools: new Set(),
-  directory: [],          // every box in the company: { mailbox, address, label, name, open, unread, total }
-  mailbox: null,
-  folder: "inbox",
-  search: "",
-  emails: [],             // the loaded page of the open folder, newest first
-  more: false,
-  folderUnread: {},
-  selected: null,         // thread id of the open conversation
-  thread: null,           // get_email_thread's answer
-  known: new Set(),       // email ids already on screen, so only genuinely new letters slide in
-  firstPaint: true,
-  now: null,
-  compose: null,
-};
-
-// ------------------------------------------------------------------ small helpers
-
-/** Whether an address belongs to the company, so our own letters can be told apart from theirs. */
-function isOurs(address) {
-  return String(address || "").toLowerCase().endsWith(OUR_DOMAIN);
-}
-
-/** A person's avatar; the company's own addresses wear the app's colour. */
-function face(person, size = 40) {
-  const name = person?.name || person?.address || "?";
-  const a = avatar(name.replace(/^(Sales desk|Accounts|Office|Marketing Dept),\s*/i, ""), { size });
-  return isOurs(person?.address) ? a.replace(/--av:[^;]+;/, "--av:var(--app);") : a;
-}
-
-/** "11:23" today, "Sat" this week, "21 Nov" this year, "21 Nov 2025" before that. */
-function when(iso) {
-  if (!iso) return "";
-  const now = S.now || iso;
-  if (iso.slice(0, 10) === now.slice(0, 10)) return iso.slice(11, 16);
-  const d = daysBetween(iso, now);
-  const p = timeParts(iso);
-  if (d > 0 && d < 7) return p.weekday.slice(0, 3);
-  return p.year === timeParts(now).year ? `${p.day} ${p.monthShort}` : `${p.day} ${p.monthShort} ${p.year}`;
-}
-
-/** "Saturday 21 November 2026, 10:15" */
-function fullWhen(iso) {
-  const p = timeParts(iso);
-  return `${p.weekday} ${p.day} ${p.month} ${p.year}, ${p.time}`;
-}
-
-/** A box's display name: "hello@" for shared boxes, the person's name for their own. */
-function boxName(b) {
-  if (!b) return "";
-  return SHARED.includes(b.mailbox) ? `${b.mailbox}@` : b.name;
-}
-
-/** The picture for a box: a drawing on a coloured tile for shared boxes, the person's face for their own. */
-function boxFace(b, size = 30) {
-  if (SHARED.includes(b.mailbox)) {
-    return `<span class="box-tile box-${esc(b.mailbox)}" style="--size:${size}px">${ico(b.mailbox, Math.round(size * 0.6))}</span>`;
+  // ---- data shaping ----
+  // ALL is every letter the page has seen (newest first). Lists bring a snippet; opening a conversation brings full bodies.
+  var ALL = [], DIR = {}, PAGE = 60, more = {};
+  function norm(e) { e.t = new Date(e.at); if (e.body == null) e.body = e.snippet || ''; if (e.wasRead === undefined) e.wasRead = e.read; return e; }
+  // Puts letters into ALL (replacing ones with the same id) and keeps the newest first.
+  function merge(list) {
+    var byId = {}; ALL.forEach(function (e) { byId[e.id] = e; });
+    list.forEach(function (e) {
+      var old = byId[e.id];
+      if (old) { var wasRead = old.wasRead; Object.assign(old, e); old.wasRead = wasRead; norm(old); return; }
+      norm(e); ALL.push(e); byId[e.id] = e;
+    });
+    dropSettled(list);
+    ALL.sort(function (a, b) { return older(b, a); });
   }
-  return avatar(b.name, { size });
-}
-
-function currentBox() {
-  return S.directory.find((b) => b.mailbox === S.mailbox);
-}
-
-/** Reads a tool for drawing only: left out of the record of actions. */
-function read(tool, input) {
-  return world.call(tool, input, { screen: true });
-}
-
-/** Keeps the address bar in step, so a refresh or a shared link opens the same place. */
-function syncUrl() {
-  const q = new URLSearchParams();
-  if (S.mailbox) q.set("mailbox", S.mailbox);
-  if (S.folder !== "inbox") q.set("folder", S.folder);
-  if (S.selected) q.set("thread", S.selected);
-  if (S.search) q.set("q", S.search);
-  history.replaceState(null, "", `${location.pathname}${q.toString() ? `?${q}` : ""}`);
-}
-
-// ------------------------------------------------------------------ loading
-
-/** Every tool the business has: whoever is looking can do everything. */
-async function loadTools() {
-  try {
-    S.tools = new Set((await world.tools()).map((t) => t.name));
-  } catch {
-    S.tools = new Set();
+  // Reads for drawing only: left out of the record of actions.
+  function read(tool, input) { return world.call(tool, input, { screen: true }); }
+  function threadsOf(mb) {
+    var m = {};
+    ALL.forEach(function (e) { if (e.mailbox === mb) (m[e.thread_id] = m[e.thread_id] || []).push(e); });
+    return m;
   }
-}
-
-/** Every box in the business, with its unread and total letters. */
-async function loadDirectory() {
-  const res = await read("list_mailboxes", {});
-  S.directory = (res.ok ? res.data.mailboxes : []).map((b) => ({
-    mailbox: b.mailbox,
-    address: b.address,
-    label: b.label,
-    name: SHARED.includes(b.mailbox) ? b.mailbox : b.label.replace(/'s own box$/i, "").replace(/'s$/, ""),
-    open: true,
-    unread: b.unread || 0,
-    total: b.total || 0,
-  }));
-}
-
-/** Unread letters per folder of the open box, from one search for everything unread. */
-async function loadFolderCounts() {
-  S.folderUnread = {};
-  if (!currentBox()?.open) return;
-  const res = await read("list_emails", { mailbox: S.mailbox, unread: true, limit: 100 });
-  if (!res.ok) return;
-  for (const e of res.data.emails) S.folderUnread[e.folder] = (S.folderUnread[e.folder] || 0) + 1;
-}
-
-/** The letters in the open folder. `older` adds the next page below the ones already shown. */
-async function loadList({ older = false } = {}) {
-  if (!currentBox()?.open) {
-    S.emails = [];
-    S.more = false;
-    return { ok: false };
+  // Several letters can share a time (the company's clock only moves when the day does), so the later number is the later
+  // letter; one still being sent has no number yet and is the latest of all.
+  function older(a, b) { return (a.t - b.t) || (num(a) - num(b)); }
+  function num(e) { return e.pending || e.failed ? 1e12 : Number(String(e.id).replace(/\D/g, '')) || 0; }
+  function msgsIn(mb, tid) {
+    return ALL.filter(function (e) { return e.mailbox === mb && e.thread_id === tid; }).sort(older);
   }
-  const input = { mailbox: S.mailbox, folder: S.folder, limit: PAGE };
-  if (S.search) input.search = S.search;
-  if (older && S.emails.length) input.before = S.emails.at(-1).at;
-  const res = await read("list_emails", input);
-  if (!res.ok) return res;
-  const got = res.data.emails;
-  S.emails = older ? [...S.emails, ...got.filter((e) => !S.emails.some((x) => x.id === e.id))] : got;
-  S.more = got.length === PAGE;
-  return res;
-}
+  // Conversations in a folder: newest message in that folder decides the order and what the row shows.
+  function convos(mb, folder) {
+    var seen = {}, out = [];
+    ALL.forEach(function (e) {
+      if (e.mailbox !== mb || e.folder !== folder || seen[e.thread_id]) return;
+      seen[e.thread_id] = 1;
+      var all = msgsIn(mb, e.thread_id);
+      out.push({ tid: e.thread_id, mb: mb, head: e, n: all.length, unread: all.some(function (x) { return !x.read && x.folder !== 'sent'; }) });
+    });
+    return out;
+  }
+  function unreadCount(mb, folder) { return (folder || 'inbox') === 'inbox' ? (DIR[mb] || 0) : 0; }
 
-/** Letters grouped into conversations, newest conversation first, as a mail app shows them. */
-function threads() {
-  const out = new Map();
-  for (const e of S.emails) {
-    let t = out.get(e.thread_id);
-    if (!t) {
-      t = { id: e.thread_id, latest: e, count: 0, unread: false, ids: [] };
-      out.set(e.thread_id, t);
+  // ---- formatting ----
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  function short(t) {
+    t = OT.at(t);
+    var sameDay = t.toISOString().slice(0, 10) === OT.NOW.toISOString().slice(0, 10);
+    if (sameDay) return p2(t.getUTCHours()) + ':' + p2(t.getUTCMinutes());
+    if (t.getUTCFullYear() === OT.NOW.getUTCFullYear()) return t.getUTCDate() + ' ' + MON[t.getUTCMonth()];
+    return t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+  function long(t) {
+    t = OT.at(t);
+    var days = Math.round((OT.NOW - t) / 864e5);
+    var hrs = Math.max(1, Math.round((OT.NOW - t) / 36e5)), ago = days < 1 ? (hrs === 1 ? '1 hour ago' : hrs + ' hours ago') : days === 1 ? 'yesterday' : days < 31 ? days + ' days ago' : '';
+    return DAY[t.getUTCDay()].slice(0, 3) + ' ' + t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + ' ' + t.getUTCFullYear() + ', ' + p2(t.getUTCHours()) + ':' + p2(t.getUTCMinutes()) + (ago ? ' (' + ago + ')' : '');
+  }
+  function dateOnly(s) { if (!s) return ''; var t = OT.at(s); return t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + ' ' + t.getUTCFullYear(); }
+  function initials(n) {
+    var w = String(n).replace(/^(Mr|Mrs|Miss|Ms|Dr|Sir|Lady|The|Captain|Lord)\s+/i, '').replace(/[^A-Za-z\s-]/g, '').trim().split(/\s+/);
+    return ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : (w[0] || '')[1] || '')).toUpperCase();
+  }
+  // `card`: the picture opens the person's contact card (message headers only; in lists a click opens the conversation).
+  function avatar(p, card) {
+    var staff = /^(fezziwig|cratchit|scrooge|toad|hudson|weller|summerson|crusoe|fogg|mole|hephaestus)@/.test(p.address);
+    if (/@overthought\.example$/.test(p.address) && !staff) return '<span class="av co">' + SPIRAL + '</span>';
+    return '<span class="av"' + (card ? ' data-person="' + esc(p.name) + '"' : '') + '>' + esc(initials(p.name)) + '</span>';
+  }
+  var money = function (n) { return '£' + Number(n).toFixed(2).replace(/\.00$/, ''); };
+  function bodyHtml(b) { // footnotes (the shop's house style) set in a quieter voice
+    return esc(b).replace(/(^|\n)(¹[^\n]*)/g, '$1<span class="fn">$2</span>');
+  }
+
+  // ---- state ----
+  var S = { mb: 'hello', f: 'inbox', t: null, q: '' };
+  var shown = []; // the conversations currently listed
+  var REPLY = {}; // per conversation: the reply box left open (kind, from, to, body), so no refresh closes or empties it
+  var HITS = []; // letters matching the search, from every box
+
+  function readHash() {
+    var h = new URLSearchParams(location.hash.slice(1));
+    S.mb = BOXES.some(function (b) { return b.id === h.get('mb'); }) ? h.get('mb') : 'hello';
+    S.f = ['inbox', 'sent', 'junk'].indexOf(h.get('f')) >= 0 ? h.get('f') : 'inbox';
+    S.q = h.get('q') || '';
+    S.t = h.get('t');
+    if (h.get('to')) setTimeout(function () { openComposer(h.get('to')); }, 0);
+    $('q').value = S.q; $('searchWrap').classList.toggle('has', !!S.q);
+  }
+  function writeHash(replace) {
+    var h = new URLSearchParams();
+    if (S.q) h.set('q', S.q); else { h.set('mb', S.mb); h.set('f', S.f); }
+    if (S.t) h.set('t', S.t);
+    var url = '#' + h.toString();
+    if (replace || window.top !== window) history.replaceState(null, '', url); else if (location.hash !== url) history.pushState(null, '', url);
+  }
+
+  // ---- rail ----
+  function renderRail() {
+    var shared = BOXES.filter(function (b) { return !b.person; }), people = BOXES.filter(function (b) { return b.person; });
+    function row(b) {
+      var n = unreadCount(b.id), on = !S.q && S.mb === b.id;
+      var html = '<button class="box' + (on && S.f === 'inbox' ? ' on' : '') + (n ? ' unread' : '') + '" data-mb="' + b.id + '" data-f="inbox">' +
+        (b.person ? '<span class="av">' + b.person + '</span>' : ico(b.icon)) + '<span class="t">' + esc(b.name) + '</span>' + (n ? '<span class="n">' + n + '</span>' : '') + '</button>';
+      if (on) FOLDERS.slice(1).forEach(function (f) {
+        var c = convos(b.id, f[0]).length;
+        html += '<button class="box sub' + (S.f === f[0] ? ' on' : '') + '" data-mb="' + b.id + '" data-f="' + f[0] + '">' + ico(f[0]) + '<span class="t">' + f[1] + '</span>' + (f[0] === 'junk' && c && !more[b.id + '|junk'] ? '<span class="n" style="color:var(--ink-3)">' + c + '</span>' : '') + '</button>';
+      });
+      return html;
     }
-    t.count += 1;
-    t.ids.push(e.id);
-    if (!e.read) t.unread = true;
+    $('boxes').innerHTML = '<div class="sect">Shared</div>' + shared.map(row).join('') + '<div class="sect">People</div>' + people.map(row).join('');
   }
-  return [...out.values()];
-}
 
-// ------------------------------------------------------------------ the rail
-
-function paintRail() {
-  const box = currentBox();
-  const shared = S.directory.filter((b) => SHARED.includes(b.mailbox));
-  const people = S.directory.filter((b) => !SHARED.includes(b.mailbox));
-  const canWrite = S.tools.has("send_email") && S.directory.some((b) => b.open);
-  rail.innerHTML = `
-    <div class="rail-top">
-      <button class="btn primary lb-compose" id="compose-btn" ${canWrite ? "" : "disabled"} title="New message (N)">${ico("drafts", 18)}<span>New message</span></button>
-      <button class="btn ghost icon-only small rail-close" id="rail-close" aria-label="Close">${ico("close")}</button>
-    </div>
-    ${box?.open ? `<div class="rail-sec">
-      <p class="rail-h">${esc(boxName(box))}</p>
-      <ul class="rail-list">${FOLDERS.map((f) => folderRow(f)).join("")}</ul>
-    </div>` : ""}
-    <div class="rail-sec">
-      <p class="rail-h">Shared</p>
-      <ul class="rail-list">${shared.map(boxRow).join("")}</ul>
-    </div>
-    <div class="rail-sec">
-      <p class="rail-h">People</p>
-      <ul class="rail-list">${people.map(boxRow).join("")}</ul>
-    </div>`;
-  rail.querySelector("#compose-btn").addEventListener("click", () => openCompose());
-  rail.querySelector("#rail-close").addEventListener("click", closeRail);
-  rail.querySelectorAll("[data-folder]").forEach((b) => b.addEventListener("click", () => pickFolder(b.dataset.folder)));
-  rail.querySelectorAll("[data-box]").forEach((b) => b.addEventListener("click", () => pickBox(b.dataset.box)));
-}
-
-function folderRow(f) {
-  const n = S.folderUnread[f.id] || 0;
-  const on = f.id === S.folder;
-  return `<li><button class="rail-row${on ? " is-on" : ""}" data-folder="${f.id}" ${on ? 'aria-current="true"' : ""}>
-    <span class="rail-ico">${ico(f.id)}</span><span class="rail-name">${f.name}</span>
-    <span class="rail-count${n ? "" : " is-zero"}" data-count="folder-${f.id}">${n || ""}</span>
-  </button></li>`;
-}
-
-function boxRow(b) {
-  const on = b.mailbox === S.mailbox;
-  const tail = `<span class="rail-count${b.unread ? "" : " is-zero"}" data-count="box-${esc(b.mailbox)}">${b.unread || ""}</span>`;
-  return `<li><button class="rail-row is-box${on ? " is-on" : ""}" data-box="${esc(b.mailbox)}" ${on ? 'aria-current="true"' : ""} title="${esc(b.label)}">
-    ${boxFace(b, 28)}<span class="rail-name">${esc(boxName(b))}</span>${tail}
-  </button></li>`;
-}
-
-/** Ticks the rail's unread numbers to their new values instead of redrawing them, so a change is seen. */
-function tickCounts(before) {
-  for (const b of S.directory) {
-    if (!b.open) continue;
-    const el = rail.querySelector(`[data-count="box-${b.mailbox}"]`);
-    const was = before.boxes.get(b.mailbox);
-    if (el && was != null && was !== b.unread) bump(el, was, b.unread);
+  // ---- list ----
+  function matches(e, words) {
+    var hay = (e.from.name + ' ' + e.from.address + ' ' + e.to.map(function (p) { return p.name + ' ' + p.address; }).join(' ') + ' ' + e.subject + ' ' + e.body + ' ' + Object.values(e.links || {}).join(' ') + ' ' + P(e.subject + ' ' + e.body) + (e.links && e.links.order ? ' order ' + e.links.order.replace(/\D/g, '') : '')).toLowerCase();
+    return words.every(function (w) { return hay.indexOf(w) >= 0; });
   }
-  for (const f of FOLDERS) {
-    const el = rail.querySelector(`[data-count="folder-${f.id}"]`);
-    const was = before.folders[f.id] || 0;
-    const now = S.folderUnread[f.id] || 0;
-    if (el && before.mailbox === S.mailbox && was !== now) bump(el, was, now);
+  function hl(s) {
+    if (!S.q) return esc(s);
+    var out = esc(s);
+    S.q.trim().split(/\s+/).forEach(function (w) { if (w.length < 2) return; out = out.replace(new RegExp('(' + esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>'); });
+    return out;
   }
-}
-
-function bump(el, from, to) {
-  el.classList.toggle("is-zero", !to);
-  el.dataset.value = String(from);
-  countTo(el, to, { ms: 600, format: (v) => (Math.round(v) ? String(Math.round(v)) : "") });
-  if (to > from) pulse(el, "is-bumping");
-}
-
-function snapshotCounts() {
-  return { mailbox: S.mailbox, boxes: new Map(S.directory.map((b) => [b.mailbox, b.unread])), folders: { ...S.folderUnread } };
-}
-
-// ------------------------------------------------------------------ the list
-
-function folderName() {
-  return FOLDERS.find((f) => f.id === S.folder)?.name || "";
-}
-
-function paintListShell() {
-  const box = currentBox();
-  listPane.innerHTML = `
-    <header class="list-head">
-      <button class="btn ghost icon-only small list-rail-btn" id="rail-open" aria-label="Mailboxes and folders">${ico("menu")}</button>
-      <div class="list-title">
-        <h1 class="lb-title">${box ? esc(boxName(box)) : "Letterbox"}</h1>
-        <p class="list-sub">${box ? esc(folderName()) : ""}</p>
-      </div>
-    </header>
-    ${box?.open ? `<form class="lb-search" role="search" id="search-form">
-      ${ico("search", 17)}
-      <input class="lb-search-input" id="search" type="search" placeholder="Search ${esc(folderName().toLowerCase())}" aria-label="Search this folder" value="${esc(S.search)}" autocomplete="off">
-    </form>` : ""}
-    <ul class="lb-rows" id="rows" aria-label="Conversations"></ul>`;
-  listPane.querySelector("#rail-open").addEventListener("click", openRail);
-  const input = listPane.querySelector("#search");
-  if (input) {
-    let timer = null;
-    input.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => runSearch(input.value.trim()), 280);
-    });
-    listPane.querySelector("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch(input.value.trim()); });
+  function renderList() {
+    var box = BOXES.find(function (b) { return b.id === S.mb; });
+    if (S.q) {
+      var seen = {};
+      shown = [];
+      HITS.forEach(function (e) {
+        var k = e.mailbox + '|' + e.thread_id;
+        if (seen[k]) return;
+        seen[k] = 1;
+        var all = msgsIn(e.mailbox, e.thread_id);
+        shown.push({ tid: e.thread_id, mb: e.mailbox, head: e, n: all.length, unread: all.some(function (x) { return !x.read && x.folder !== 'sent'; }) });
+      });
+      $('lt').textContent = 'Search results'; $('ls').textContent = '“' + S.q + '” in every box';
+      $('tabs').innerHTML = '';
+    } else {
+      shown = convos(S.mb, S.f);
+      $('lt').textContent = FOLDERS.find(function (f) { return f[0] === S.f; })[1];
+      $('ls').textContent = box.full;
+      $('tabs').innerHTML = FOLDERS.map(function (f) {
+        var n = f[0] === 'inbox' ? unreadCount(S.mb) : 0;
+        return '<button class="tab' + (S.f === f[0] ? ' on' : '') + '" role="tab" aria-selected="' + (S.f === f[0]) + '" data-f="' + f[0] + '">' + f[1] + (n ? '<span class="n">' + n + ' new</span>' : '') + '</button>';
+      }).join('');
+    }
+    $('lc').textContent = !shown.length ? '' : (!S.q && more[S.mb + '|' + S.f]) ? shown.length + ' newest' : '1–' + shown.length + ' of ' + shown.length;
+    if (!shown.length) {
+      $('list').innerHTML = S.q ? '<div class="empty"><b>No mail matches “' + esc(S.q) + '”.</b>Try a name, a product, or a word from the message.</div>'
+        : '<div class="empty"><b>Nothing here.</b>' + (S.f === 'inbox' ? 'This box only sends. Its letters are in Sent.' : 'This folder is empty.') + '</div>';
+      return;
+    }
+    $('list').innerHTML = shown.map(function (c, i) {
+      var e = c.head, sent = e.folder === 'sent';
+      var who = sent ? 'To: ' + (e.to[0] ? e.to[0].name : '') : e.from.name;
+      var snip = P(e.body).replace(/\s+/g, ' ').replace(/¹.*$/, '').trim();
+      return '<button class="row' + (c.unread ? ' unread' : '') + (S.t === c.tid && (S.q || S.mb === c.mb) ? ' on' : '') + '" role="option" data-i="' + i + '">' +
+        avatar(sent ? (e.to[0] || e.from) : e.from) +
+        '<span class="who">' + hl(who) + (c.n > 1 ? '<i>' + c.n + '</i>' : '') + '</span><time datetime="' + e.at + '">' + short(e.t) + '</time>' +
+        '<span class="sub">' + (S.q ? '<span class="mbx">' + esc(BOXES.find(function (b) { return b.id === c.mb; }).name) + '</span>' : '') + hl(P(e.subject)) + '</span>' +
+        '<span class="snip">' + hl(snip) + '</span></button>';
+    }).join('');
+    OT.arrive($('list'), '.row', function (el) { var c = shown[+el.dataset.i]; return c ? c.mb + '|' + c.tid + '|' + c.n : el.dataset.i; }, S.mb + '|' + S.f + '|' + S.q);
   }
-}
 
-async function runSearch(q) {
-  if (q === S.search) return;
-  S.search = q;
-  syncUrl();
-  await loadList();
-  paintRows();
-}
-
-function paintRows() {
-  const rows = listPane.querySelector("#rows");
-  if (!rows) return;
-  const box = currentBox();
-  if (!box) {
-    rows.innerHTML = `<li class="rows-empty">${emptyState({ title: "No post at all.", text: "This business has no mailboxes yet." })}</li>`;
-    return;
+  // ---- reading pane ----
+  function current() { return shown.findIndex(function (c) { return c.tid === S.t && (S.q ? true : c.mb === S.mb); }); }
+  function renderRead() {
+    var i = current(), c = shown[i];
+    $('app').classList.toggle('reading', !!c);
+    $('prevBtn').disabled = !c || i <= 0; $('nextBtn').disabled = !c || i >= shown.length - 1; $('unreadBtn').disabled = !c;
+    $('pos').textContent = c ? (i + 1) + ' of ' + shown.length : '';
+    if (!c) {
+      $('read').innerHTML = '<div class="nothing"><div><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2.6" fill="#E3E8EE"/><path d="M5.6 8.6 12 13.1l6.4-4.5" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/><circle cx="19.4" cy="6.4" r="3.1" fill="#5FC3EC" stroke="#fff" stroke-width="1.5"/></svg><b style="display:block;color:var(--ink);font-weight:500">Choose a conversation to read</b><p class="keys" style="margin:8px 0 0"><kbd>J</kbd> <kbd>K</kbd> to move, <kbd>/</kbd> to search</p></div></div>';
+      return;
+    }
+    var msgs = msgsIn(c.mb, c.tid);
+    // The same conversation drawn again (a refresh, a letter arriving): nothing is closed, emptied or scrolled. Only when
+    // its letters change is the page drawn again, and then the scroll place and an open reply box are put back.
+    var key = c.mb + '|' + c.tid, sig = key + '|' + msgs.map(function (m) { var l = m.links || {};
+      // WHY the length and the records: a letter is first drawn from its 160-letter preview; its full words and chips come after.
+      return m.id + (m.pending ? 'p' : '') + (m.failed ? 'f' : '') + (m.sent ? 's' : '') + String(m.body || '').length + (D.orders[l.order] ? 'o' : '') + (D.cases[l.case] ? 'c' : '') + (D.customers[l.customer_id] ? 'u' : '');
+    }).join(',');
+    if ($('read').dataset.sig === sig) return;
+    var rd = $('read'), sameThread = rd.dataset.key === key, top = sameThread ? rd.scrollTop : 0, hadFocus = sameThread && rd.contains(document.activeElement) ? document.activeElement.id : '';
+    var wasEnd = sameThread && rd.scrollTop + rd.clientHeight >= rd.scrollHeight - 30;
+    rd.dataset.sig = sig; rd.dataset.key = key;
+    var L = {}; msgs.forEach(function (m) { Object.keys(m.links || {}).forEach(function (k) { L[k] = m.links[k]; }); });
+    var chips = '<span class="chip tagbox">' + esc(BOXES.find(function (b) { return b.id === c.mb; }).name) + '</span>';
+    if (L.order && D.orders[L.order]) chips += '<button class="chip" data-rec="order" data-id="' + L.order + '">' + ico('order') + '<span class="k">Order</span>' + esc(OT.orderLabel(D.orders[L.order])) + '</button>';
+    if (L.case && D.cases[L.case]) chips += '<button class="chip" data-go="frontdesk" data-k="case" data-id="' + L.case + '">' + OT.glyph('frontdesk', 16) + esc(D.cases[L.case].subject) + '</button>';
+    var cid = L.customer_id || (L.order && D.orders[L.order] && D.orders[L.order].customer_id);
+    if (cid && D.customers[cid]) chips += '<button class="chip" data-go="frontdesk" data-k="customer" data-id="' + cid + '">' + OT.glyph('frontdesk', 16) + esc(D.customers[cid].name) + '</button>';
+    var last = msgs[msgs.length - 1], replyTo = msgs.slice().reverse().find(function (m) { return m.folder !== 'sent'; }) || last;
+    $('read').innerHTML = '<div class="rin"><h2 class="subj">' + esc(P(msgs[0].subject).replace(/^Re:\s*/i, '')) + '</h2><div class="chips">' + chips + '</div>' +
+      msgs.map(function (m, k) {
+        var open = k === msgs.length - 1 || (m.folder !== 'sent' && !m.wasRead);
+        return '<article class="msg' + (open ? '' : ' closed') + (m.pending ? ' is-sending' : '') + (m.failed ? ' is-failed' : '') + '"><button class="mh" data-tog>' + avatar(m.from, true) +
+          '<span style="min-width:0"><span class="from"><span data-person="' + esc(m.from.name) + '">' + esc(m.from.name) + '</span><span>&lt;' + esc(m.from.address) + '&gt;</span></span>' +
+          '<span class="to when-open">to ' + esc(m.to.map(function (p) { return p.name; }).join(', ')) + '</span><span class="to when-closed">' + esc(P(m.body).replace(/\s+/g, ' ').slice(0, 120)) + '</span></span>' +
+          '<time datetime="' + m.at + '">' + (m.pending ? 'Sending…' : m.failed ? 'Not sent' : m.sent ? 'Sent' : long(m.t)) + '</time></button><div class="txt">' + bodyHtml(P(m.body)) + (m.failed ? '<p class="lb-fail">' + esc(P(m.error || 'That did not send.')) + ' <button class="btn" data-retry="' + m.id + '">Try again</button></p>' : '') + '</div></article>';
+      }).join('') +
+      '<div class="acts" id="acts"><button class="btn" data-reply="reply">' + ico('reply') + 'Reply</button><button class="btn" data-reply="fwd">' + ico('fwd') + 'Forward</button></div><div id="replyBox"></div></div>';
+    $('read').dataset.replyTo = JSON.stringify({ name: replyTo.folder === 'sent' ? (replyTo.to[0] || {}).name : replyTo.from.name, address: replyTo.folder === 'sent' ? (replyTo.to[0] || {}).address : replyTo.from.address, subject: msgs[0].subject.replace(/^Re:\s*/i, ''), mb: c.mb, tid: c.tid, last: replyTo.id });
+    msgs.forEach(function (m) { m.wasRead = true; });
+    // Put things back as they were: an open reply box with what was typed, and the place in the conversation.
+    if (REPLY[key]) openReply(REPLY[key].kind, true, hadFocus);
+    rd.scrollTop = !sameThread ? 0 : wasEnd && msgs.length ? rd.scrollHeight : top;
   }
-  const list = threads();
-  if (!list.length) {
-    rows.innerHTML = `<li class="rows-empty">${emptyState({ ...(S.search ? { title: "Nothing matches.", text: "Try fewer words, or another folder." } : quietCopy()) })}</li>`;
-    return;
+
+  function renderAll() {
+    if (S.t) ALL.forEach(function (e) { if (e.thread_id === S.t) e.read = true; });
+    renderRail(); renderList(); renderRead();
   }
-  const firstTime = S.firstPaint;
-  rows.innerHTML = list.map((t) => rowHtml(t, !firstTime && !S.known.has(t.latest.id))).join("")
-    + (S.more ? '<li class="rows-more"><button class="btn ghost small" id="older">Older letters</button></li>' : "");
-  list.forEach((t) => t.ids.forEach((id) => S.known.add(id)));
-  if (firstTime && !reducedMotion()) {
-    rows.querySelectorAll(".row-li").forEach((li, i) => {
-      if (i > 14) return;
-      li.style.setProperty("--delay", `${i * 28}ms`);
-      li.classList.add("rise");
-    });
+
+  // ---- the record drawer ----
+  var SLUGS = [['sandwich', 'emergency-sandwich'], ['bubble', 'bubble-wrap'], ['aeroplane', 'paper-aeroplane'], ['ice by post', 'ice-by-post'], ['sock', 'spare-sock'], ['trophy', 'trophy'], ['helmet', 'indoor-helmet'], ['jungle', 'pocket-jungle'], ['boombox', 'boombox-mini'], ['daypack', 'daypack'], ['pen', 'one-good-pen'], ['umbrella', 'other-umbrella'], ['stones', 'skimming-stones'], ['puddle', 'starter-puddle'], ['biscuit', 'biscuit-tin'], ['blip', 'blip']];
+  function pic(name) { var n = name.toLowerCase(), s = SLUGS.find(function (x) { return n.indexOf(x[0]) >= 0; }); return s ? '<img src="/apps/lib/site/img/' + s[1] + '.jpg" alt="" loading="lazy">' : '<span class="ph"></span>'; }
+  function emailsAbout(key, val) {
+    var seen = {}, out = [];
+    ALL.forEach(function (e) { if ((e.links || {})[key] === val && !seen[e.mailbox + e.thread_id]) { seen[e.mailbox + e.thread_id] = 1; out.push(e); } });
+    return out;
   }
-  S.firstPaint = false;
-  rows.querySelectorAll("[data-thread]").forEach((b) => b.addEventListener("click", () => openThread(b.dataset.thread, b.dataset.email)));
-  rows.querySelector("#older")?.addEventListener("click", async (e) => {
-    e.currentTarget.disabled = true;
-    await loadList({ older: true });
-    paintRows();
-  });
-}
-
-/** One plain sentence for an empty folder, so a quiet pane never looks broken. */
-function quietCopy() {
-  const hello = S.mailbox === "hello";
-  return {
-    inbox: { title: "All caught up.", text: hello ? "No customer has written in yet. New letters appear here the moment they arrive." : "Nothing new has arrived. New letters appear here the moment they come." },
-    sent: { title: "Nothing sent yet.", text: "Letters written from this box are kept here." },
-    drafts: { title: "No drafts.", text: "A letter you save half-written waits here until you finish it." },
-    junk: { title: "No junk.", text: "Anything that looks like a pitch or a scam would be filed here." },
-    archive: { title: "Nothing filed away.", text: "Letters you archive are kept here, out of the way but not lost." },
-    bin: { title: "The bin is empty.", text: "Deleted letters wait here until you put them back." },
-  }[S.folder] || { title: "Nothing in here.", text: "" };
-}
-
-function rowHtml(t, isNew) {
-  const e = t.latest;
-  const outward = S.folder === "sent" || S.folder === "drafts" || (S.folder === "bin" && isOurs(e.from?.address));
-  const who = outward ? (e.to?.[0] || { name: "No one yet", address: "" }) : e.from;
-  const on = t.id === S.selected;
-  return `<li class="row-li${isNew ? " is-new" : ""}"><button class="lb-row${t.unread ? " is-unread" : ""}${on ? " is-on" : ""}" data-thread="${esc(t.id)}" data-email="${esc(e.id)}" ${on ? 'aria-current="true"' : ""}>
-    <span class="row-main">
-      <span class="row-top"><b class="row-from">${outward ? "To " : ""}${esc(who.name || who.address)}</b>${t.count > 1 ? `<span class="row-n">${t.count}</span>` : ""}<time class="row-time" datetime="${esc(e.at)}">${esc(when(e.at))}</time></span>
-      <span class="row-line"><span class="row-subj">${esc(plainText(e.subject) || "(no subject)")}</span><span class="row-snip"> · ${esc(plainText(String(e.snippet || "")).replace(/\s+/g, " "))}</span></span>
-    </span>
-    <span class="row-dot" aria-hidden="true"></span>
-    ${t.unread ? '<span class="sr">Unread.</span>' : ""}
-  </button></li>`;
-}
-
-/**
- * The keyboard, as in a good mail app. Keys act only when you are not typing.
- *   J or Down: next letter (it opens)   K or Up: previous   R: reply   F: forward   E: archive   U: mark unread
- *   # or Delete: bin   /: search   N or C: new message   Escape: back to the list on a phone
- */
-document.addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || S.compose) return;
-  if (e.target.closest?.("input, textarea, select, [contenteditable='true']")) {
-    if (e.key === "Escape") e.target.blur();
-    return;
+  function mailList(list) {
+    if (!list.length) return '<p style="color:var(--ink-2);margin:0">None in these boxes.</p>';
+    return list.map(function (e) { return '<button class="linkrow" data-open="' + e.mailbox + '|' + e.thread_id + '">' + ico(e.folder === 'sent' ? 'sent' : 'inbox') + '<span class="s">' + esc(P(e.subject)) + '</span><time>' + short(e.t) + '</time></button>'; }).join('');
   }
-  const rows = [...listPane.querySelectorAll(".lb-row")];
-  const at = rows.findIndex((r) => r.dataset.thread === S.selected);
-  const step = (d) => {
-    const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + d))];
-    if (!next || next.dataset.thread === S.selected) return;
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: "nearest" });
-    openThread(next.dataset.thread, next.dataset.email);
-  };
-  const press = (name) => readPane.querySelector(`[data-act="${name}"]:not(:disabled)`)?.click();
-  const keys = {
-    j: () => step(1), ArrowDown: () => step(1), k: () => step(-1), ArrowUp: () => step(-1),
-    r: () => press("reply"), f: () => press("forward"), e: () => press("archive"), u: () => press("unread"),
-    "#": () => press("delete"), Delete: () => press("delete"),
-    "/": () => listPane.querySelector("#search")?.focus(), n: () => openCompose(), c: () => openCompose(),
-    Escape: () => { main.dataset.view = "list"; },
-  };
-  const run = keys[e.key];
-  if (!run) return;
-  e.preventDefault();
-  run();
-});
-
-// ------------------------------------------------------------------ the open conversation
-
-function paintReaderEmpty() {
-  const box = currentBox();
-  readPane.innerHTML = `<div class="read-empty">
-    <p class="read-empty-title">Choose a letter to read it.</p>
-    <p class="read-empty-text"><kbd>J</kbd> and <kbd>K</kbd> move, <kbd>R</kbd> replies, <kbd>E</kbd> archives, <kbd>N</kbd> starts a new message.</p>
-  </div>`;
-}
-
-/**
- * Opens one conversation. Opening marks the letters in it as read, with the real tool, as a person reading
- * mail would: an outside AI watching the record sees the read too.
- */
-async function openThread(threadId, emailId) {
-  S.selected = threadId;
-  syncUrl();
-  main.dataset.view = "read";
-  listPane.querySelectorAll(".lb-row").forEach((r) => {
-    const on = r.dataset.thread === threadId;
-    r.classList.toggle("is-on", on);
-    if (on) r.setAttribute("aria-current", "true"); else r.removeAttribute("aria-current");
-  });
-  readPane.innerHTML = `<div class="read-loading">${skeleton(6)}</div>`;
-  const input = emailId ? { email_id: emailId } : { thread_id: threadId, mailbox: S.mailbox };
-  const res = await read("get_email_thread", input);
-  if (S.selected !== threadId) return;
-  if (!res.ok) {
-    readPane.innerHTML = `<div class="read-empty">${emptyState({ title: "That letter will not open.", text: "Try another one." })}</div>`;
-    return;
+  function statusPill(s) { var bad = /late|lost|cancel|refund|open|escalat/i.test(s), ok = /deliver|resolv|paid|closed/i.test(s); return '<span class="pill ' + (bad ? 'bad' : ok ? 'ok' : 'sky') + '">' + esc(s.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); })) + '</span>'; }
+  // Fetches what a drawer needs (the engine's own order, customer or case), then draws it.
+  async function openRecord(kind, id) {
+    try {
+      if (kind === 'order') {
+        var o = await getRec('order', id);
+        if (o) { await getRec('customer', o.customer_id); await mailAbout('order', id, o.number.replace(/\D/g, '')); }
+      } else if (kind === 'customer') { await getRec('customer', id); await getRec('orders', id); }
+      else if (kind === 'case') { await getRec('case', id); }
+    } catch (err) { toast('That record will not open.'); return; }
+    if (kind === 'order' && !D.orders[id] || kind === 'customer' && !D.customers[id] || kind === 'case' && !D.cases[id]) { toast('That record will not open.'); return; }
+    drawRecord(kind, id);
   }
-  S.thread = res.data;
-  S.selected = res.data.thread_id;
-  paintReader({ arrive: true });
-  markThreadRead();
-  // A draft opens straight back into the writing window, where it can be finished.
-  const draft = S.folder === "drafts" && res.data.messages.find((m) => m.id === emailId && m.folder === "drafts");
-  if (draft && S.tools.has("update_draft")) openCompose({ draft });
-}
-
-async function markThreadRead() {
-  const unread = (S.thread?.messages || []).filter((m) => !m.read && m.folder !== "sent" && m.folder !== "drafts");
-  if (!unread.length || !S.tools.has("mark_email")) return;
-  // Show it read at once; the world catches up a moment later.
-  unread.forEach((m) => { m.read = true; });
-  listPane.querySelector(`.lb-row[data-thread="${CSS.escape(S.thread.thread_id)}"]`)?.classList.remove("is-unread");
-  S.emails.forEach((e) => { if (unread.some((m) => m.id === e.id)) e.read = true; });
-  await Promise.all(unread.map((m) => world.call("mark_email", { email_id: m.id, mark: "read" })));
-  await refreshCounts();
-}
-
-function paintReader({ arrive = false } = {}) {
-  const t = S.thread;
-  if (!t) return paintReaderEmpty();
-  const msgs = t.messages || [];
-  const inbound = [...msgs].reverse().find((m) => !isOurs(m.from?.address)) || msgs.at(-1);
-  const draft = [...msgs].reverse().find((m) => m.folder === "drafts");
-  const isDraft = msgs.length > 0 && msgs.every((m) => m.folder === "drafts");
-  const links = Object.assign({}, ...msgs.map((m) => m.links || {}));
-  const can = (n) => S.tools.has(n);
-  const has = (f) => msgs.some((m) => m.folder === f);
-  const inBin = has("bin") && !has("inbox") && !has("sent") && !has("archive") && !has("junk");
-  const filedAway = has("archive") && !has("inbox");
-  const inJunk = has("junk") && !has("inbox");
-  const onlySent = msgs.every((m) => m.folder === "sent");
-  const mark = can("mark_email") && !isDraft;
-  const btn = (act, icon, label, on, cls = "ghost") => `<button class="btn small ${cls}" data-act="${act}" ${on ? "" : "disabled"}>${ico(icon, 16)}<span>${label}</span></button>`;
-  const actions = inBin
-    ? btn("restore", "undo", "Back to the inbox", mark, "accent") + btn("forward", "forward", "Forward", can("forward_email"))
-    : draft && isDraft
-      ? btn("edit-draft", "drafts", "Edit draft", can("update_draft"), "accent") + btn("delete-draft", "bin", "Delete", can("delete_draft"))
-      : [
-        btn("reply", "reply", "Reply", can("send_email"), "accent"),
-        btn("forward", "forward", "Forward", can("forward_email")),
-        filedAway ? btn("inbox", "undo", "To inbox", mark) : btn("archive", "archive", "Archive", mark && !onlySent),
-        inJunk ? btn("inbox", "inbox", "Not junk", mark) : btn("junk", "junk", "Junk", mark && !onlySent),
-        btn("unread", "unread", "Unread", mark && !onlySent),
-        btn("delete", "bin", "Delete", can("delete_email")),
-      ].join("");
-  readPane.innerHTML = `
-    <div class="read-wrap${arrive ? " is-arriving" : ""}">
-      <header class="read-bar">
-        <button class="btn ghost small icon-only read-back" id="read-back" aria-label="Back to the list">${ico("back")}</button>
-        <div class="read-actions">${actions}</div>
-      </header>
-      <div class="read-scroll">
-        <h2 class="read-subj">${esc(plainText(t.subject || msgs[0]?.subject) || "(no subject)")}</h2>
-        <div class="chips" id="chips">${chipsHtml(links)}</div>
-        <ol class="msgs" id="msgs">${msgs.map((m, i) => msgHtml(m, i, msgs.length)).join("")}</ol>
-        ${isDraft || inBin || !can("send_email") ? "" : `<div class="reply-dock" id="reply-dock">
-          <button class="reply-prompt" id="reply-prompt">${face({ name: boxName(currentBox()), address: currentBox()?.address || `hello${OUR_DOMAIN}` }, 30)}<span>Reply to ${esc(inbound?.from?.name || "them")}</span></button>
-        </div>`}
-      </div>
-    </div>`;
-  readPane.querySelector("#read-back").addEventListener("click", () => { main.dataset.view = "list"; });
-  readPane.querySelectorAll("[data-act]").forEach((b) => {
-    // Narrow panes hide the words and keep the drawings, so each button carries its name for screen readers.
-    b.setAttribute("aria-label", b.textContent.trim());
-    b.title = b.textContent.trim();
-    b.addEventListener("click", () => act(b.dataset.act, b));
-  });
-  readPane.querySelectorAll(".msg.is-folded .msg-head").forEach((h) => h.addEventListener("click", () => h.closest(".msg").classList.remove("is-folded")));
-  readPane.querySelector("#reply-prompt")?.addEventListener("click", () => openReply());
-  wireRecordChips(readPane.querySelector("#chips"), world);
-  if (arrive) readPane.querySelector(".read-scroll").scrollTop = 0;
-}
-
-function msgHtml(m, i, n) {
-  // Long conversations fold their older letters to one line, so the newest is what you see first.
-  const folded = n > 2 && i < n - 2;
-  const ours = isOurs(m.from?.address);
-  const to = (m.to || []).map((p) => p.name || p.address).join(", ");
-  const cc = (m.cc || []).map((p) => p.name || p.address).join(", ");
-  return `<li class="msg${ours ? " is-ours" : ""}${folded ? " is-folded" : ""}${m.folder === "drafts" ? " is-draft" : ""}" data-id="${esc(m.id)}">
-    <header class="msg-head" ${folded ? 'role="button" tabindex="0" aria-label="Show this letter"' : ""}>
-      ${face(m.from, 38)}
-      <div class="msg-who">
-        <span class="msg-name"><b>${esc(plainText(m.from?.name) || m.from?.address)}</b><span class="msg-addr">${esc(m.from?.address || "")}</span></span>
-        <span class="msg-to">to ${esc(to || "no one yet")}${cc ? `, copy to ${esc(cc)}` : ""}</span>
-        <span class="msg-peek">${esc(plainText(String(m.body || "")).replace(/\s+/g, " ").slice(0, 160))}</span>
-      </div>
-      <time class="msg-time" datetime="${esc(m.at)}" title="${esc(fullWhen(m.at))}">${m.folder === "drafts" ? "Draft" : esc(when(m.at))}</time>
-    </header>
-    <div class="msg-body">${esc(plainText(m.body || ""))}</div>
-    ${audienceHtml(m)}
-  </li>`;
-}
-
-/** How a marketing letter did, quietly under it: only the figures the engine wrote on the sent email. */
-function audienceHtml(m) {
-  const a = m.audience;
-  const r = a?.shown || a?.so_far;
-  if (!r || typeof r !== "object") return "";
-  // The engine says these are expected values, so they are rounded and prefixed "about".
-  const n = (v) => Math.round(v);
-  const bits = [`sent to ${esc(r.recipients)}`, `about ${n(r.opens)} opened`, `${n(r.clicks)} clicked`, `${n(r.orders)} ${n(r.orders) === 1 ? "order" : "orders"}`, `${esc(a.unsubscribed || 0)} unsubscribed`];
-  return `<p class="msg-audience" title="${esc(a.estimated || "")}"><span>How it did</span>${bits.join(" · ")}</p>`;
-}
-
-readPane.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".msg.is-folded .msg-head")) {
-    e.preventDefault();
-    e.target.closest(".msg").classList.remove("is-folded");
-  }
-});
-
-// ------------------------------------------------------------------ record chips
-
-// Which of this app's drawings goes on each kind of record a letter can be about.
-const CHIP_ICON = { customer_id: "customer", order: "order", case: "case", po: "po", supplier_id: "supplier", campaign_id: "campaign", ledger_id: "ledger" };
-
-/** One chip per business record the letters in the conversation are about. The shared records.js fills and opens them. */
-function chipsHtml(links) {
-  return Object.keys(CHIP_ICON).filter((k) => links[k]).map((k) => recordChip(k, links[k], { icon: ico(CHIP_ICON[k], 17) })).join("");
-}
-
-// ------------------------------------------------------------------ actions on a conversation
-
-/** Archive, junk, back to the inbox, unread, reply or send a draft: each is one real tool call per letter. */
-async function act(what, button) {
-  const msgs = S.thread?.messages || [];
-  if (what === "reply") return openReply();
-  if (what === "forward") return openCompose({ forward: msgs.at(-1) });
-  if (what === "edit-draft") return openCompose({ draft: [...msgs].reverse().find((m) => m.folder === "drafts") });
-  if (what === "delete-draft") return deleteDraft([...msgs].reverse().find((m) => m.folder === "drafts"), button);
-  if (what === "unread") return markUnread(msgs);
-  // Each letter in the conversation that is not ours to keep moves with one real tool call.
-  const restoring = what === "restore" || what === "inbox";
-  const from = what === "restore" ? ["bin"] : what === "inbox" ? ["archive", "junk"] : (what === "delete" ? ["inbox", "archive", "junk", "sent"] : ["inbox", "archive", "junk"]).filter((f) => f !== what);
-  const targets = msgs.filter((m) => from.includes(m.folder));
-  if (!targets.length) return toast("Nothing here to move.");
-  button.disabled = true;
-  const calls = targets.map((m) => (what === "delete" ? world.call("delete_email", { email_id: m.id }) : world.call("mark_email", { email_id: m.id, mark: restoring ? "inbox" : what })));
-  const bad = (await Promise.all(calls)).find((r) => !r.ok);
-  if (bad) {
-    button.disabled = false;
-    return toast(bad.error.message, { tone: "bad" });
-  }
-  toast({ archive: "Filed in the archive.", junk: "Thrown in the junk.", inbox: "Back in the inbox.", restore: "Back in the inbox.", delete: "Moved to the bin." }[what], { tone: "good" });
-  await leaveRow(S.thread.thread_id, restoring ? "inbox" : what);
-  closeReader();
-  await Promise.all([loadList(), refreshCounts()]);
-  paintRows();
-}
-
-/** Throws a saved draft away for good, with the real tool. */
-async function deleteDraft(d, button) {
-  if (!d) return;
-  if (button) button.disabled = true;
-  const res = await world.call("delete_draft", { email_id: d.id });
-  if (!res.ok) {
-    if (button) button.disabled = false;
-    return toast(res.error.message, { tone: "bad" });
-  }
-  closeCompose({ instant: true });
-  toast("Draft thrown away.", { tone: "good" });
-  await leaveRow(d.thread_id, "delete");
-  closeReader();
-  await Promise.all([loadList(), refreshCounts()]);
-  paintRows();
-}
-
-async function markUnread(msgs) {
-  const last = [...msgs].reverse().find((m) => m.folder !== "sent" && m.folder !== "drafts");
-  if (!last) return toast("There is nothing here from anyone else to mark.");
-  const res = await world.call("mark_email", { email_id: last.id, mark: "unread" });
-  if (!res.ok) return toast(res.error.message, { tone: "bad" });
-  toast("Marked unread.");
-  const row = listPane.querySelector(`.lb-row[data-thread="${CSS.escape(S.thread.thread_id)}"]`);
-  S.emails.forEach((e) => { if (e.id === last.id) e.read = false; });
-  closeReader();
-  row?.classList.add("is-unread");
-  pulse(row?.querySelector(".row-dot"), "is-popping");
-  await refreshCounts();
-}
-
-/** The row goes the way its letter went: sideways into the archive, tumbling into the junk. */
-function leaveRow(threadId, how) {
-  const li = listPane.querySelector(`.lb-row[data-thread="${CSS.escape(threadId)}"]`)?.closest(".row-li");
-  if (!li || reducedMotion()) return Promise.resolve();
-  li.style.setProperty("--h", `${li.offsetHeight}px`);
-  li.classList.add(`is-leaving-${how}`);
-  return new Promise((r) => setTimeout(r, 520));
-}
-
-function closeReader() {
-  S.selected = null;
-  S.thread = null;
-  syncUrl();
-  main.dataset.view = "list";
-  listPane.querySelectorAll(".lb-row.is-on").forEach((r) => { r.classList.remove("is-on"); r.removeAttribute("aria-current"); });
-  paintReaderEmpty();
-}
-
-// ------------------------------------------------------------------ writing: reply, new message, drafts
-
-function openReply() {
-  const dock = readPane.querySelector("#reply-dock");
-  if (!dock) return;
-  if (dock.classList.contains("is-open")) return dock.querySelector("textarea")?.focus();
-  const msgs = S.thread.messages;
-  const target = [...msgs].reverse().find((m) => !isOurs(m.from?.address)) || msgs.at(-1);
-  dock.classList.add("is-open");
-  dock.innerHTML = `<form class="reply-form" id="reply-form">
-    <p class="reply-to">${ico("reply", 15)}<span>To ${esc(target.from?.name || target.from?.address)}</span><span class="muted">from ${esc(boxName(currentBox()))}</span></p>
-    <textarea class="textarea reply-text" id="reply-text" rows="6" aria-label="Your reply" placeholder="Write your reply"></textarea>
-    <div class="reply-row">
-      <button class="btn primary" type="submit">${ico("sent", 16)}<span>Send</span></button>
-      <button class="btn ghost" type="button" id="reply-draft" ${S.tools.has("draft_email") ? "" : "disabled"}>Save draft</button>
-      <span class="reply-keys"><kbd>⌘</kbd> <kbd>Enter</kbd> sends</span>
-      <button class="btn ghost small icon-only reply-x" type="button" id="reply-x" aria-label="Discard">${ico("close", 16)}</button>
-    </div>
-  </form>`;
-  const text = dock.querySelector("#reply-text");
-  text.focus();
-  dock.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-  dock.querySelector("#reply-x").addEventListener("click", () => paintReader());
-  dock.querySelector("#reply-draft").addEventListener("click", () => saveReplyDraft(target, text.value));
-  dock.querySelector("#reply-form").addEventListener("submit", (e) => { e.preventDefault(); sendReply(target, text.value); });
-  text.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendReply(target, text.value); }
-  });
-}
-
-async function sendReply(target, body) {
-  if (!body.trim()) return shake(readPane.querySelector("#reply-text"));
-  const form = readPane.querySelector("#reply-form");
-  form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-  const res = await world.call("send_email", { mailbox: S.mailbox, reply_to_id: target.id, body });
-  if (!res.ok) {
-    form.querySelectorAll("button").forEach((b) => { b.disabled = false; });
-    return toast(res.error.message, { tone: "bad" });
-  }
-  await flyAway(form);
-  toast("Sent.", { tone: "good" });
-  await reloadThread(res.data.id);
-  await Promise.all([loadList(), refreshCounts()]);
-  paintRows();
-}
-
-async function saveReplyDraft(target, body) {
-  if (!body.trim()) return shake(readPane.querySelector("#reply-text"));
-  const res = await world.call("draft_email", { mailbox: S.mailbox, reply_to_id: target.id, body });
-  if (!res.ok) return toast(res.error.message, { tone: "bad" });
-  toast("Saved in drafts.", { tone: "good" });
-  paintReader();
-  await refreshCounts();
-}
-
-async function reloadThread(emailId) {
-  const res = await read("get_email_thread", { email_id: emailId });
-  if (!res.ok) return;
-  S.thread = res.data;
-  S.selected = res.data.thread_id;
-  paintReader();
-  const last = readPane.querySelector(".msg:last-child");
-  last?.classList.add("is-landing");
-  last?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-}
-
-/**
- * The writing window in the corner, as mail apps have it. One window, three jobs:
- * a new message, a forward (`forward`: the letter being passed on), or a saved draft to finish (`draft`).
- */
-function openCompose({ to = "", subject = "", forward = null, draft = null } = {}) {
-  closeRail();
-  if (S.compose) closeCompose({ instant: true });
-  // The natural sender: a draft keeps its box, a forward goes from the box you are in, a new message from hello@.
-  const from = draft ? draft.mailbox : forward ? S.mailbox : "hello";
-  const book = S.directory.map((b) => `<option value="${esc(b.address)}">${esc(boxName(b))}</option>`).join("");
-  const mode = draft ? "draft" : forward ? "forward" : "new";
-  const title = { draft: "Draft", forward: "Forward", new: "New message" }[mode];
-  const addrs = (list) => (list || []).map((p) => p.address).join(", ");
-  const sheet = document.createElement("div");
-  sheet.className = "compose";
-  sheet.dataset.mode = mode;
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-label", title);
-  sheet.innerHTML = `<form class="compose-form" id="compose-form">
-    <header class="compose-head"><span class="compose-title">${title}</span><button class="btn ghost small icon-only" type="button" id="compose-x" aria-label="Close">${ico("close", 16)}</button></header>
-    <input type="hidden" id="c-from" value="${esc(from)}">
-    <label class="compose-line"><span>To</span><input class="compose-in" id="c-to" list="c-book" autocomplete="off" placeholder="name@example.com" value="${esc(draft ? addrs(draft.to) : to)}"></label>
-    <datalist id="c-book">${book}</datalist>
-    ${mode === "forward"
-      ? `<p class="compose-line compose-fixed"><span>Subject</span><b>${esc(/^fwd:/i.test(forward.subject) ? forward.subject : `Fwd: ${forward.subject}`)}</b></p>`
-      : `<label class="compose-line"><span>Subject</span><input class="compose-in" id="c-subj" value="${esc(draft ? draft.subject : subject)}"></label>`}
-    <textarea class="compose-body" id="c-body" aria-label="${mode === "forward" ? "Your note" : "Message"}" placeholder="${mode === "forward" ? "Add a note (optional). The letter is quoted below it." : "Write here"}">${esc(draft ? draft.body : "")}</textarea>
-    <footer class="compose-foot">
-      <button class="btn primary" type="submit">${ico(mode === "forward" ? "forward" : "sent", 16)}<span>${mode === "forward" ? "Forward" : "Send"}</span></button>
-      ${mode === "forward" ? "" : `<button class="btn ghost" type="button" id="c-draft" ${S.tools.has(draft ? "update_draft" : "draft_email") ? "" : "disabled"}>Save draft</button>`}
-      ${draft ? `<button class="btn ghost icon-only compose-bin" type="button" id="c-delete" aria-label="Delete this draft" title="Delete this draft" ${S.tools.has("delete_draft") ? "" : "disabled"}>${ico("bin", 17)}</button>` : ""}
-    </footer>
-  </form>`;
-  document.body.append(sheet);
-  S.compose = sheet;
-  sheet._draft = draft;
-  sheet._forward = forward;
-  sheet.querySelector(mode === "new" && to ? "#c-subj" : "#c-to").focus();
-  sheet.querySelector("#compose-x").addEventListener("click", () => closeCompose());
-  sheet.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeCompose();
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendNew(); }
-  });
-  sheet.querySelector("#c-draft")?.addEventListener("click", () => sendNew({ draft: true }));
-  sheet.querySelector("#c-delete")?.addEventListener("click", () => deleteDraft(draft));
-  sheet.querySelector("#compose-form").addEventListener("submit", (e) => { e.preventDefault(); sendNew(); });
-}
-
-function closeCompose({ instant = false } = {}) {
-  if (!S.compose) return;
-  const sheet = S.compose;
-  S.compose = null;
-  sheet.classList.add("is-closing");
-  setTimeout(() => sheet.remove(), instant || reducedMotion() ? 0 : 200);
-  if (!instant) rail.querySelector("#compose-btn")?.focus();
-}
-
-/** Sends, forwards or saves what is in the window, each with its own real tool. */
-async function sendNew({ draft: saveOnly = false } = {}) {
-  const sheet = S.compose;
-  if (!sheet) return;
-  const v = (id) => sheet.querySelector(id)?.value.trim() ?? "";
-  const to = v("#c-to").split(/[,;\s]+/).filter(Boolean);
-  const body = sheet.querySelector("#c-body").value;
-  const { _draft: old, _forward: fwd } = sheet;
-  if (!saveOnly && !to.length) return shake(sheet.querySelector("#c-to"));
-  if (!fwd && !body.trim()) return shake(sheet.querySelector("#c-body"));
-  sheet.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-  const res = await composeCall({ old, fwd, saveOnly, to, body, mailbox: v("#c-from"), subject: v("#c-subj") });
-  if (!res.ok) {
-    sheet.querySelectorAll("button").forEach((b) => { b.disabled = false; });
-    return toast(res.error.message, { tone: "bad" });
-  }
-  S.compose = null;
-  if (saveOnly) {
-    sheet.classList.add("is-closing");
-    setTimeout(() => sheet.remove(), 200);
-    toast("Saved in drafts.", { tone: "good" });
-  } else {
-    await flyAway(sheet);
-    sheet.remove();
-    toast(fwd ? "Forwarded." : "Sent.", { tone: "good" });
-  }
-  if (old && S.selected === old.thread_id) closeReader();
-  await refreshAll();
-}
-
-/** The one tool call behind the window's button. An old draft is updated first, so what is sent is what is on screen. */
-async function composeCall({ old, fwd, saveOnly, to, body, mailbox, subject }) {
-  if (fwd) return world.call("forward_email", { email_id: fwd.id, mailbox, to, ...(body.trim() ? { body } : {}) });
-  if (old) {
-    const saved = await world.call("update_draft", { email_id: old.id, ...(to.length ? { to } : {}), subject, body });
-    return saved.ok && !saveOnly ? world.call("send_draft", { email_id: old.id }) : saved;
-  }
-  return world.call(saveOnly ? "draft_email" : "send_email", { mailbox, to, subject, body });
-}
-
-/** The letter folds into a paper plane and is gone over the top of the screen. */
-function flyAway(el) {
-  if (!el || reducedMotion()) return Promise.resolve();
-  el.classList.add("is-flying");
-  return new Promise((r) => setTimeout(r, 620));
-}
-
-function shake(el) {
-  if (!el) return;
-  el.focus();
-  pulse(el, "is-shaking");
-}
-
-// ------------------------------------------------------------------ choosing a box or a folder
-
-async function pickBox(mailbox) {
-  closeRail();
-  if (mailbox === S.mailbox) return;
-  S.mailbox = mailbox;
-  S.folder = "inbox";
-  S.search = "";
-  S.firstPaint = true;
-  closeReader();
-  await showBox();
-}
-
-async function pickFolder(folder) {
-  closeRail();
-  if (folder === S.folder) return;
-  S.folder = folder;
-  S.search = "";
-  S.firstPaint = true;
-  closeReader();
-  rail.querySelectorAll("[data-folder]").forEach((b) => {
-    const on = b.dataset.folder === folder;
-    b.classList.toggle("is-on", on);
-    if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
-  });
-  paintListShell();
-  listPane.querySelector("#rows").innerHTML = `<li class="rows-loading">${skeleton(8)}</li>`;
-  await loadList();
-  paintRows();
-  syncUrl();
-}
-
-async function showBox() {
-  paintRail();
-  paintListShell();
-  listPane.querySelector("#rows").innerHTML = `<li class="rows-loading">${skeleton(8)}</li>`;
-  paintReaderEmpty();
-  await Promise.all([loadList(), loadFolderCounts()]);
-  paintRail();
-  paintRows();
-  syncUrl();
-}
-
-function openRail() {
-  main.classList.add("is-rail-open");
-  $("scrim").hidden = false;
-  rail.querySelector(".rail-row.is-on, .rail-row")?.focus();
-}
-
-function closeRail() {
-  main.classList.remove("is-rail-open");
-  $("scrim").hidden = true;
-}
-
-$("scrim").addEventListener("click", closeRail);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && main.classList.contains("is-rail-open")) closeRail(); });
-
-/** The box to open first: the address bar's, else hello@, else the first box. */
-function defaultBox(asked) {
-  if (asked && S.directory.some((b) => b.mailbox === asked)) return asked;
-  return (S.directory.find((b) => b.mailbox === "hello") || S.directory[0])?.mailbox || null;
-}
-
-// ------------------------------------------------------------------ staying live
-
-/** Unread numbers, refreshed and ticked (not redrawn) so a change is seen. */
-async function refreshCounts() {
-  const before = snapshotCounts();
-  await Promise.all([loadDirectory(), loadFolderCounts()]);
-  if (!rail.querySelector(".rail-row")) return paintRail();
-  tickCounts(before);
-}
-
-let refreshTimer = null;
-
-/** Something changed in the world (time moved, or someone acted): bring the screen up to date, once. */
-function scheduleRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refreshAll, 220);
-}
-
-async function refreshAll() {
-  if (!S.mailbox) return;
-  const before = snapshotCounts();
-  const rows = listPane.querySelector("#rows");
-  const scroll = rows?.scrollTop;
-  await Promise.all([loadDirectory(), loadFolderCounts(), loadList(), world.clock().then((c) => { if (c?.now) S.now = c.now; }).catch(() => {})]);
-  tickCounts(before);
-  paintRows();
-  const fresh = listPane.querySelectorAll(".row-li.is-new .lb-row.is-unread").length;
-  const list = listPane.querySelector("#rows");
-  // New letters drop in at the top; bring the top into view so they are seen, and say so once.
-  if (list) list.scrollTo({ top: fresh ? 0 : (scroll ?? 0), behavior: fresh && !reducedMotion() ? "smooth" : "auto" });
-  if (fresh) toast(fresh === 1 ? "A new letter has arrived." : `${fresh} new letters have arrived.`);
-  // The open conversation may have grown (someone wrote back): redraw it only if it did.
-  if (S.thread && !readPane.querySelector("#reply-dock.is-open")) {
-    const res = await read("get_email_thread", { email_id: S.thread.messages.at(-1).id });
-    if (res.ok && res.data.messages.length !== S.thread.messages.length) {
-      S.thread = res.data;
-      paintReader();
+  // One record from the engine, kept in D in the shape the drawer draws.
+  async function getRec(kind, id) {
+    if (!id) return null;
+    var res;
+    if (kind === 'order') { if (D.orders[id]) return D.orders[id]; res = await read('get_order', { order_number: id }); if (res.ok) D.orders[id] = res.data; return D.orders[id]; }
+    if (kind === 'case') { if (D.cases[id]) return D.cases[id]; res = await read('get_case', { case_number: id }); if (res.ok) D.cases[id] = res.data; return D.cases[id]; }
+    if (kind === 'customer') {
+      if (D.customers[id]) return D.customers[id];
+      res = await read('get_customer', { customer_id: id });
+      if (res.ok) { var c = res.data, a = (c.addresses || [])[0] || {}; D.customers[id] = { id: c.id, name: c.name, email: c.email, town: a.town || '', since: c.created_at, orders: 0 }; }
+      return D.customers[id];
+    }
+    if (kind === 'orders') {
+      if (D.customers[id] && D.customers[id].list) return D.customers[id].list;
+      res = await read('list_orders', { customer_id: id });
+      if (res.ok && D.customers[id]) { D.customers[id].list = res.data.orders; D.customers[id].orders = res.data.orders.length; }
+      return res.ok ? res.data.orders : [];
     }
   }
-}
-
-async function start({ asked = {} } = {}) {
-  await loadTools();
-  S.now = (await world.clock()).now;
-  await loadDirectory();
-  S.mailbox = defaultBox(asked.mailbox);
-  S.folder = FOLDERS.some((f) => f.id === asked.folder) ? asked.folder : "inbox";
-  S.search = asked.q || "";
-  S.firstPaint = true;
-  await showBox();
-  if (asked.thread || asked.email) await openThread(asked.thread, asked.email);
-}
-
-const q = new URLSearchParams(location.search);
-await start({ asked: { mailbox: q.get("mailbox"), folder: q.get("folder"), thread: q.get("thread"), email: q.get("email"), q: q.get("q") } });
-
-document.addEventListener("ot:day", (e) => {
-  if (e.detail?.now) S.now = e.detail.now;
-  scheduleRefresh();
-});
-world.onChange((change) => {
-  if (change.reset) {
-      S.known.clear();
-    closeReader();
-    start({ asked: { mailbox: S.mailbox } });
-    return;
+  // Mail mentioning an order, found by its number in the shop's own boxes, so the drawer lists it.
+  async function mailAbout(key, id, digits) {
+    var got = await Promise.all(['hello', 'orders'].map(function (mb) { return read('list_emails', { mailbox: mb, search: digits, limit: 8 }); }));
+    got.forEach(function (r) { if (r.ok) merge(r.data.emails); });
   }
-  if (change.source === "local") return;  // this page moved the clock; ot:day already covers it
-  if (change.now) S.now = change.now;
-  if (change.entries.some((e) => !isScreenRead(e))) {
-      scheduleRefresh();
+  function drawRecord(kind, id) {
+    var h = '', title = '', k = '';
+    if (kind === 'order') {
+      var o = D.orders[id], cu = D.customers[o.customer_id]; k = 'Order'; title = OT.orderLabel(o);
+      var steps = '<li class="done"><b>Ordered</b><span>' + long(new Date(o.placed_at)) + '</span></li>';
+      (o.shipments || []).forEach(function (s) {
+        if (s.dispatched_at) steps += '<li class="done"><b>Handed to ' + esc(s.carrier) + '</b><span>' + long(new Date(s.dispatched_at)) + '</span></li>';
+        if (s.eta) steps += '<li class="' + (s.delivered_at ? 'done' : '') + '"><b>Expected</b><span>' + dateOnly(s.eta) + '</span></li>';
+        if (s.delivered_at) steps += '<li class="' + (s.note ? 'warn' : 'done') + '"><b>Delivered</b><span>' + long(new Date(s.delivered_at)) + '</span>' + (s.note ? '<span class="note">' + esc(s.note) + '</span>' : '') + '</li>';
+        else steps += '<li><b>' + esc(s.status.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); })) + '</b>' + (s.note ? '<span class="note">' + esc(s.note) + '</span>' : '') + '</li>';
+      });
+      h = '<div>' + statusPill(o.status) + '</div>' +
+        '<div class="dsec"><h3>Items</h3><div class="items">' + o.items.map(function (it) {
+          var parts = it.name.split(', '); return '<div class="item">' + pic(it.name) + '<div><b>' + esc(parts[0]) + '</b><span>' + esc(parts.slice(1).join(', ')) + ' · ' + it.qty + ' × ' + money(it.unit_price) + '</span></div><span class="p">' + money(it.qty * it.unit_price) + '</span></div>';
+        }).join('') + '</div><div class="sum"><div><span>Items</span><span>' + money(o.totals.items) + '</span></div><div><span>Delivery</span><span>' + money(o.totals.delivery) + '</span></div>' + (o.totals.discount ? '<div><span>Discount</span><span>−' + money(o.totals.discount) + '</span></div>' : '') + '<div><span>Total</span><span>' + money(o.totals.total) + '</span></div></div></div>' +
+        '<div class="dsec"><h3>Delivery</h3><ul class="track">' + steps + '</ul></div>' +
+        '<div class="dsec"><h3>Details</h3><dl class="kv"><dt>Customer</dt><dd>' + (cu ? '<button class="more" data-rec="customer" data-id="' + cu.id + '" style="text-decoration:underline;text-underline-offset:3px">' + esc(cu.name) + '</button>' : '') + '</dd><dt>Paid with</dt><dd>' + esc(o.payment.method) + (o.payment.refunded ? ' · ' + money(o.payment.refunded) + ' refunded' : '') + '</dd><dt>Send to</dt><dd>' + esc([o.delivery.address.line1, o.delivery.address.town, o.delivery.address.postcode].join(', ')) + '</dd><dt>Service</dt><dd>' + esc(o.delivery.method.replace(/^./, function (c) { return c.toUpperCase(); })) + '</dd></dl></div>' +
+        '<div class="dsec"><h3>Mail about this order</h3>' + mailList(emailsAbout('order', id)) + '</div>' + leads(o);
+    } else if (kind === 'customer') {
+      var c = D.customers[id]; k = 'Customer'; title = c.name;
+      var ords = c.list || [];
+      h = '<dl class="kv"><dt>Email</dt><dd>' + esc(c.email) + '</dd><dt>Town</dt><dd>' + esc(c.town) + '</dd><dt>Customer since</dt><dd>' + dateOnly(c.since) + '</dd><dt>Orders</dt><dd>' + c.orders + '</dd></dl>' +
+        (ords.length ? '<div class="dsec"><h3>Recent orders</h3>' + ords.map(function (o) { return '<button class="linkrow" data-rec="order" data-id="' + o.number + '">' + ico('order') + '<span class="s">' + esc(o.items.map(function (i) { return String(i).replace(/^\d+ x /, '').split(',')[0]; }).join(', ')) + '</span><time>' + short(new Date(o.placed_at)) + '</time></button>'; }).join('') + '</div>' : '') +
+        '<div class="dsec"><h3>Mail</h3>' + mailList(emailsAbout('customer_id', id)) + '</div>';
+    } else if (kind === 'case') {
+      var cs = D.cases[id]; k = 'Case'; title = cs.subject;
+      h = '<div style="display:flex;gap:8px;flex-wrap:wrap">' + statusPill(cs.status) + (cs.is_complaint ? '<span class="pill bad">Complaint' + (cs.complaint_stage ? ', stage ' + cs.complaint_stage : '') + '</span>' : '') + '</div>' +
+        '<div class="dsec"><h3>' + esc(cs.subject) + '</h3><dl class="kv"><dt>Opened</dt><dd>' + long(new Date(cs.opened_at)) + '</dd><dt>Type</dt><dd>' + esc(cs.category.replace(/^./, function (x) { return x.toUpperCase(); })) + '</dd>' + (cs.related && cs.related.order ? '<dt>Order</dt><dd><button data-rec="order" data-id="' + cs.related.order + '" style="text-decoration:underline;text-underline-offset:3px">' + P(cs.related.order) + '</button></dd>' : '') + '</dl></div>' +
+        '<div class="dsec"><h3>Notes</h3>' + (cs.notes || []).map(function (n) { return '<div class="note2"><span>' + long(new Date(n.at)) + ' · ' + esc(String(n.by).replace(/_/g, ' ')) + '</span>' + esc(P(n.text)) + '</div>'; }).join('') + '</div>';
+    }
+    $('drawer').innerHTML = '<div class="dhead"><div><div class="k">' + k + '</div><h2>' + esc(title) + '</h2></div><span class="sp"></span><button class="iconbtn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div class="dbody">' + h + '</div>';
+    $('drawer').classList.add('on'); $('drawer').setAttribute('aria-hidden', 'false'); $('scrim').classList.add('on');
+    setTimeout(function () { var b = $('drawer').querySelector('[data-close]'); if (b) b.focus(); }, 50);
   }
-});
+  function leads(o) {
+    var made = [];
+    o.items.forEach(function (it) { var sl = OT.slug(it.name); (D.suppliers || []).forEach(function (s) { if (s.products.indexOf(sl) >= 0 && made.indexOf(s) < 0) made.push(s); }); });
+    return '<div class="dsec"><h3>Where it leads</h3>' +
+      made.map(function (s) { return '<button class="linkrow" data-q="' + esc(s.name) + '">' + ico('truck2') + '<span class="s">Made by ' + esc(s.name) + '</span></button>'; }).join('') +
+      '<button class="linkrow" data-go="kettle" data-k="q" data-id="order ' + o.number.replace(/\D/g, '') + '">' + OT.glyph('kettle', 20) + '<span class="s">What the team said about it</span></button>' +
+      '<button class="linkrow" data-go="frontdesk" data-k="customer" data-id="' + o.customer_id + '">' + OT.glyph('frontdesk', 20) + '<span class="s">' + esc((D.customers[o.customer_id] || {}).name || 'The customer') + '’s page</span></button></div>';
+  }
+  function closeDrawer() { $('drawer').classList.remove('on'); $('drawer').setAttribute('aria-hidden', 'true'); $('scrim').classList.remove('on'); }
+
+  // ---- writing ----
+  var toastTimer, undo = null;
+  function toast(t, u) { $('toastT').textContent = t; undo = u || null; $('toastU').hidden = true; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(function () { $('toast').classList.remove('on'); }, 5000); }
+  // ---- people and who a letter is from ----
+  var people = createPeople(world), TEAMBOX = {};
+  people.cards(document);
+  people.TEAM.forEach(function (t) { TEAMBOX[t.box] = t; });
+  // The shared boxes can be signed by anyone on the team; a colleague's own box only ever by that colleague.
+  function fromHtml(mb, forReply) {
+    var own = TEAMBOX[mb], name = function (b) { return (BOXES.find(function (x) { return x.id === b; }) || {}).name || b; };
+    if (forReply && own) return '<option value="' + mb + '|' + own.id + '">' + esc(own.name) + '</option>';
+    if (forReply) return people.TEAM.map(function (t) { return '<option value="' + mb + '|' + t.id + '"' + (t.id === 'S-01' ? ' selected' : '') + '>' + esc(t.name) + (t.id === 'S-01' ? ' (you)' : '') + '</option>'; }).join('');
+    return '<optgroup label="Team">' + people.TEAM.map(function (t) { return '<option value="' + t.box + '|' + t.id + '"' + (own && own.box === t.box || (!own && false) ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</optgroup>' +
+      '<optgroup label="Shared">' + people.SHARED.map(function (b) { return '<option value="' + b.box + '|S-01"' + (b.box === mb ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join('') + '</optgroup>';
+  }
+  function fromParts(v) { var a = String(v || '').split('|'), t = people.TEAM.find(function (x) { return x.id === a[1]; }); return { mb: a[0], as: a[1], name: t ? t.name : 'Mr Fezziwig', address: a[0] + '@overthought.example' }; }
+  // A letter on its way: shown in its conversation (and in Sent) at once, marked Sending, then settled or marked not sent.
+  var localN = 0;
+  function addLocal(o) {
+    var f = fromParts(o.from), name = TEAMBOX[f.mb] ? TEAMBOX[f.mb].name : f.name;
+    var e = { id: 'local-' + (++localN), local: true, pending: true, mailbox: f.mb, folder: 'sent', thread_id: o.tid || 'local-t' + localN, from: { name: name, address: f.address },
+      to: o.to, cc: [], subject: o.subject, body: o.body, at: OT.RAW_NOW, read: true, links: {}, input: o.input };
+    norm(e); e.wasRead = true; ALL.push(e); ALL.sort(function (a, b) { return older(b, a); });
+    return e;
+  }
+  function dropLocal(e) { var i = ALL.indexOf(e); if (i >= 0) ALL.splice(i, 1); }
+  // The real letter has arrived from the server: the stand-in for it goes.
+  function dropSettled(list) {
+    ALL = ALL.filter(function (e) {
+      if (!e.local || e.pending) return true;
+      return !list.some(function (x) { return x.folder === 'sent' && x.id !== e.id && x.mailbox === e.mailbox && P(x.body || '').slice(0, 30) === P(e.body).slice(0, 30); });
+    });
+  }
+  async function sendLocal(e) {
+    e.pending = true; e.failed = false; renderAll();
+    var res = await world.call(e.input.forward ? 'forward_email' : 'send_email', e.input.forward ? { email_id: e.input.forward, mailbox: e.input.mailbox, to: e.input.to, body: e.input.body, as: e.input.as } : e.input);
+    e.pending = false;
+    if (!res.ok) { e.failed = true; e.error = res.error && res.error.message || 'That did not send.'; renderAll(); return false; }
+    e.sent = true; renderAll();
+    await refresh(true);
+    return true;
+  }
+  // A real send: the engine stores the letter, files it in Sent and delivers it. Replies come back on their own.
+  async function sendMail(input) {
+    var res = await world.call(input.forward ? 'forward_email' : 'send_email', input.forward ? { email_id: input.forward, mailbox: input.mailbox, to: input.to, body: input.body } : input);
+    if (!res.ok) { toast(res.error && res.error.message || 'That did not send.'); return null; }
+    return res.data;
+  }
+  // 'Mr Toad', 'toad@' or a full address all become an address the engine accepts.
+  function addrs(text) { return String(text || '').split(/[,;]/).map(function (x) { var b = boxFor(x); return b ? b.full : x.trim(); }).filter(Boolean); }
+  // 'hello@overthought.example', 'hello@' or 'hello' all mean the hello box
+  function boxFor(addr) {
+    var a = String(addr || '').trim().toLowerCase().replace(/^.*<|>$/g, '');
+    return BOXES.find(function (b) { return a === b.full || a === b.id + '@' || a === b.id || a === b.name.toLowerCase(); }) || null;
+  }
+  function openReply(kind, restore, focusId) {
+    var r = JSON.parse($('read').dataset.replyTo || '{}'), key = r.mb + '|' + r.tid, d = REPLY[key];
+    if (d && !restore) { var f0 = $('rBody') || $('rTo'); if (f0) f0.focus(); if (d.kind === kind) return; }
+    d = REPLY[key] = (restore && d) || { kind: kind, from: '', to: '', body: '' };
+    kind = d.kind;
+    $('replyBox').innerHTML = '<div class="reply"><div class="rfrom">From <select id="rFrom" aria-label="From">' + fromHtml(r.mb, true) + '</select></div><div class="to">' + (kind === 'fwd' ? 'To <input id="rTo" style="border:0;outline:0;width:70%" placeholder="A name or an address" autocomplete="off">' : 'To <b data-person="' + esc(r.name) + '">' + esc(r.name) + '</b> &lt;' + esc(r.address) + '&gt;') + '</div><p class="lb-note" id="rNote" role="alert" hidden></p><textarea id="rBody" aria-label="Your reply"></textarea><div class="foot"><button class="btn pri" id="rSend">Send</button><span class="sp"></span><button class="iconbtn" id="rBin" aria-label="Discard"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button></div></div>';
+    $('acts').style.display = 'none';
+    if (d.from) $('rFrom').value = d.from;
+    $('rBody').value = d.body; if (kind === 'fwd') { $('rTo').value = d.to; people.suggest($('rTo')); }
+    // What is typed is kept as it is typed, so a refresh can put it back.
+    $('rBody').addEventListener('input', function () { d.body = this.value; });
+    $('rFrom').addEventListener('change', function () { d.from = this.value; });
+    if ($('rTo')) $('rTo').addEventListener('input', function () { d.to = this.value; $('rNote').hidden = true; });
+    var f = kind === 'fwd' && !d.to ? $('rTo') : $('rBody');
+    if (!restore) { f.focus(); $('read').scrollTop = $('read').scrollHeight; } else if (focusId) { var again = $(focusId); if (again) { again.focus(); try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) { /* a select has no caret */ } } }
+    $('rBin').onclick = function () { delete REPLY[key]; $('replyBox').innerHTML = ''; $('acts').style.display = ''; };
+    $('rSend').onclick = async function () {
+      var body = $('rBody').value.trim(); if (!body) { $('rBody').focus(); return; }
+      var from = $('rFrom').value, f = fromParts(from), e;
+      if (kind === 'fwd') {
+        var got = await people.resolve($('rTo').value);
+        if (!got.to.length || got.unknown.length) { $('rNote').textContent = got.unknown.length ? 'No one here has the address ' + got.unknown.join(', ') + '.' : 'Say who to send it to.'; $('rNote').hidden = false; $('rTo').focus(); return; }
+        e = addLocal({ from: from, to: got.people.map(function (x) { return { name: x.name, address: x.email }; }), subject: 'Fwd: ' + r.subject, body: body, input: { forward: r.last, mailbox: r.mb, to: got.to, body: body, as: f.as } });
+      } else e = addLocal({ from: from, tid: r.tid, to: [{ name: r.name, address: r.address }], subject: 'Re: ' + r.subject, body: body, input: { mailbox: r.mb, reply_to_id: r.last, body: body, as: f.as } });
+      delete REPLY[key]; $('replyBox').innerHTML = ''; $('acts').style.display = '';
+      renderAll();
+      if (!(await sendLocal(e))) toast('That did not send. Your letter is still there: try again.');
+    };
+  }
+  function openComposer(to) {
+    $('composer').classList.add('on'); $('cFrom').innerHTML = fromHtml(S.mb, false); $('cTo').value = to || ''; $('cSub').value = ''; $('cBody').value = ''; $('cNote').hidden = true; (to ? $('cSub') : $('cTo')).focus();
+  }
+
+  // ---- events ----
+  document.addEventListener('click', function (ev) {
+    var t = ev.target.closest('button,a'); if (!t) { if (!ev.target.closest('.me')) $('meCard').classList.remove('on'); return; }
+    if (t.dataset.mb) { S.q = ''; $('q').value = ''; $('searchWrap').classList.remove('has'); S.mb = t.dataset.mb; S.f = t.dataset.f; S.t = null; writeHash(); go(); closeRail(); return; }
+    if (t.classList.contains('tab')) { S.f = t.dataset.f; S.t = null; writeHash(); go(); return; }
+    if (t.classList.contains('row')) { var c = shown[+t.dataset.i]; S.t = c.tid; if (S.q) S.mbHit = c.mb; else S.mb = c.mb; writeHash(); go(); $('read').focus && $('read').setAttribute('tabindex', '-1'); return; }
+    if (t.hasAttribute('data-tog')) { t.parentNode.classList.toggle('closed'); return; }
+    if (t.dataset.go) { var pr = {}; pr[t.dataset.k] = t.dataset.id; OT.open(t.dataset.go, pr); return; }
+    if (t.dataset.q) { closeDrawer(); S.q = t.dataset.q; $('q').value = S.q; $('searchWrap').classList.add('has'); S.t = null; writeHash(); go(); return; }
+    if (t.dataset.rec) { openRecord(t.dataset.rec, t.dataset.id); return; }
+    if (t.dataset.open) { var p = t.dataset.open.split('|'); closeDrawer(); S.q = ''; $('q').value = ''; $('searchWrap').classList.remove('has'); S.mb = p[0]; var m = ALL.find(function (e) { return e.mailbox === p[0] && e.thread_id === p[1]; }); S.f = m.folder; S.t = p[1]; writeHash(); go(); return; }
+    if (t.hasAttribute('data-close')) { closeDrawer(); return; }
+    if (t.dataset.reply) { openReply(t.dataset.reply); return; }
+    if (t.dataset.retry) { var le = ALL.find(function (x) { return x.id === t.dataset.retry; }); if (le) sendLocal(le); return; }
+  });
+  $('scrim').onclick = closeDrawer;
+  $('meBtn').onclick = function (e) { e.stopPropagation(); var on = $('meCard').classList.toggle('on'); this.setAttribute('aria-expanded', on); };
+  $('backBtn').onclick = function () { S.t = null; writeHash(); renderList(); renderRead(); };
+  $('prevBtn').onclick = function () { step(-1); };
+  $('nextBtn').onclick = function () { step(1); };
+  $('unreadBtn').onclick = function () {
+    var c = shown[current()]; if (!c) return;
+    var last = msgsIn(c.mb, c.tid).filter(function (m) { return m.folder !== 'sent'; }).pop(); if (last) { last.read = false; last.wasRead = false; world.call('mark_email', { email_id: last.id, mark: 'unread' }).then(function () { return loadDir(); }).then(renderAll); }
+    S.t = null; writeHash(); renderAll(); toast('Marked as unread.');
+  };
+  function step(d) { var i = current() + d; if (i < 0 || i >= shown.length) return; S.t = shown[i].tid; if (!S.q) S.mb = shown[i].mb; writeHash(true); go(); var r = document.querySelector('.row.on'), l = $('list'); if (r && (r.offsetTop < l.scrollTop || r.offsetTop > l.scrollTop + l.clientHeight - 80)) l.scrollTop = r.offsetTop - 60; }
+  var qt;
+  $('q').addEventListener('input', function () {
+    clearTimeout(qt); var v = this.value; $('searchWrap').classList.toggle('has', !!v);
+    qt = setTimeout(function () { S.q = v.trim(); S.t = null; writeHash(true); go(); }, 250);
+  });
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Escape') { this.value = ''; S.q = ''; $('searchWrap').classList.remove('has'); writeHash(true); go(); this.blur(); } if (e.key === 'Enter' && shown[0]) { S.t = shown[0].tid; writeHash(); go(); } });
+  $('clearQ').onclick = function (e) { e.preventDefault(); $('q').value = ''; S.q = ''; S.t = null; $('searchWrap').classList.remove('has'); writeHash(); go(); $('q').focus(); };
+  $('composeBtn').onclick = function () { closeRail(); openComposer(); };
+  $('cClose').onclick = $('cBin').onclick = function () { $('composer').classList.remove('on'); };
+  people.suggest($('cTo'));
+  $('cTo').addEventListener('input', function () { $('cNote').hidden = true; });
+  $('cSend').onclick = async function () {
+    var got = await people.resolve($('cTo').value);
+    if (!got.to.length || got.unknown.length) { $('cNote').textContent = got.unknown.length ? 'No one here has the address ' + got.unknown.join(', ') + '.' : 'Say who it is for.'; $('cNote').hidden = false; $('cTo').focus(); return; }
+    var from = $('cFrom').value, f = fromParts(from), subject = $('cSub').value.trim() || '(no subject)', body = $('cBody').value;
+    var e = addLocal({ from: from, to: got.people.map(function (x) { return { name: x.name, address: x.email }; }), subject: subject, body: body, input: { mailbox: f.mb, to: got.to, subject: subject, body: body, as: f.as } });
+    $('composer').classList.remove('on'); renderAll(); toast('Sending…');
+    if (await sendLocal(e)) toast('Message sent.'); else toast('That did not send. It is in Sent: try again there.');
+  };
+  $('toastU').onclick = function () { if (undo) undo(); $('toast').classList.remove('on'); };
+  function closeRail() { $('rail').classList.remove('on'); $('rscrim').classList.remove('on'); }
+  $('menuBtn').onclick = function () { $('rail').classList.add('on'); $('rscrim').classList.add('on'); };
+  $('rscrim').onclick = closeRail;
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { closeDrawer(); closeRail(); $('meCard').classList.remove('on'); return; }
+    if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+    else if (e.key === 'j') step(1);
+    else if (e.key === 'k') step(-1);
+    else if (e.key === 'c') { e.preventDefault(); openComposer(); }
+    else if (e.key === 'r' && S.t) { e.preventDefault(); openReply('reply'); }
+  });
+  window.addEventListener('popstate', function () { readHash(); go(); });
+  window.addEventListener('hashchange', function () { readHash(); closeDrawer(); go(); });
+
+  // ---- loading from the sandbox ----
+  var loadedKey = '', goSeq = 0;
+  // Unread letters per box, for the rail.
+  async function loadDir() {
+    var res = await read('list_mailboxes', {});
+    if (res.ok) res.data.mailboxes.forEach(function (b) { DIR[b.mailbox] = b.unread || 0; });
+  }
+  // The three folders of one box (the newest page of each).
+  async function loadBox(mb) {
+    var got = await Promise.all(FOLDERS.map(function (f) { return read('list_emails', { mailbox: mb, folder: f[0], limit: PAGE }); }));
+    got.forEach(function (r, i) { if (r.ok) { merge(r.data.emails); more[mb + '|' + FOLDERS[i][0]] = r.data.emails.length === PAGE; } });
+  }
+  // Search runs in every box at once, as the site's does.
+  async function runSearch() {
+    var got = await Promise.all(BOXES.map(function (b) { return read('list_emails', { mailbox: b.id, search: S.q, limit: 12 }); }));
+    HITS = []; got.forEach(function (r) { if (r.ok) { merge(r.data.emails); HITS = HITS.concat(r.data.emails.map(function (e) { return ALL.find(function (x) { return x.id === e.id; }); })); } });
+    HITS.sort(function (a, b) { return b.t - a.t; });
+  }
+  // The open conversation, in full, with the records it links to, so the chips can show.
+  async function loadThread() {
+    var c = shown[current()], mb = c ? c.mb : S.mb;
+    var res = await read('get_email_thread', { thread_id: S.t, mailbox: mb });
+    if (!res.ok) return false;
+    res.data.messages.forEach(function (m) { m.mailbox = m.mailbox || mb; });
+    merge(res.data.messages);
+    var L = {}; res.data.messages.forEach(function (m) { Object.assign(L, m.links || {}); });
+    await Promise.all([getRec('order', L.order), getRec('case', L.case), getRec('customer', L.customer_id)]);
+    return true;
+  }
+  // Marks what was just read as read, with the real tool, as a person reading mail would.
+  async function markRead() {
+    var unread = ALL.filter(function (e) { return e.thread_id === S.t && e.folder !== 'sent' && e.folder !== 'drafts' && e.unreadOnServer; });
+    if (!unread.length) return;
+    unread.forEach(function (e) { e.unreadOnServer = false; });
+    await Promise.all(unread.map(function (e) { return world.call('mark_email', { email_id: e.id, mark: 'read' }); }));
+    await loadDir(); renderRail();
+  }
+  // Brings the screen up to date for where the person is: the list, then the conversation.
+  async function go(force) {
+    var seq = ++goSeq, key = S.q ? 'q:' + S.q : 'b:' + S.mb;
+    if (force || key !== loadedKey) { if (S.q) await runSearch(); else await loadBox(S.mb); loadedKey = key; if (seq !== goSeq) return; }
+    // Opening straight onto a conversation that is not in the chosen folder: find where it lives.
+    if (S.t && !S.q && !convos(S.mb, S.f).some(function (c) { return c.tid === S.t; })) { var hit = ALL.find(function (e) { return e.thread_id === S.t && e.mailbox === S.mb; }); if (hit) S.f = hit.folder; }
+    renderAll();
+    if (S.t) {
+      var ok = await loadThread(); if (seq !== goSeq) return;
+      if (ok) { ALL.forEach(function (e) { if (e.thread_id === S.t && e.read === false) e.unreadOnServer = true; }); markRead(); renderAll(); }
+    }
+  }
+  async function refresh(force) { await loadDir(); await go(true); }
+  // New mail, someone replying, another app changing things: look again, calmly.
+  var timer, lastTotal = null;
+  function total() { return Object.keys(DIR).reduce(function (n, k) { return n + DIR[k]; }, 0); }
+  world.onChange(function (ch) {
+    if (ch.reset) { location.reload(); return; }
+    if (ch.entries && !ch.entries.some(function (e) { return !(e.actor && e.actor.session === 'screen'); })) return;
+    clearTimeout(timer);
+    timer = setTimeout(async function () {
+      var before = total(); await loadDir();
+      if (total() > before) toast('New mail has arrived.');
+      await go(true);
+    }, 300);
+  });
+  window.addEventListener('beforeunload', function () {});
+
+  (async function start() {
+    try { var c = await world.clock(); if (c && c.now) OT.setNow(c.now); } catch (e) { /* keep the default clock */ }
+    await loadDir();
+    readHash();
+    await go(true);
+    if (!location.hash) writeHash(true);
+  })();
+})();

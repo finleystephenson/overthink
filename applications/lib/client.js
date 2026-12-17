@@ -5,6 +5,7 @@
 
 const SANDBOX_KEY = "ot-sandbox";
 const POLL_MS = 2000;
+const toolLists = new Map();
 const MAX_DAYS_PER_CALL = 366;  // the server takes at most a year per request
 
 /** The engine session name for reads a screen makes to draw itself. Exported so apps can filter the record. */
@@ -34,6 +35,18 @@ export class ClientError extends Error {
  * make storage throw, and the apps must still work then (they just forget between pages).
  * @param {Storage|undefined} store
  */
+/**
+ * sessionStorage; where merely reading it throws (an in-app browser or privacy mode that blocks storage), a small store
+ * kept on the top window instead, so the desktop's app windows (same address, same tab) still agree on which desk is theirs.
+ * The desk itself is named by the cookie, which is first party; this only remembers its id.
+ */
+function defaultStorage() {
+  try { return globalThis.sessionStorage; } catch { /* blocked */ }
+  let m;
+  try { m = (globalThis.top.__otStore ||= new Map()); } catch { m = new Map(); }
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); } };
+}
+
 function safeStore(store) {
   return {
     get(key) {
@@ -52,12 +65,19 @@ function safeStore(store) {
  * A sandbox handed over in the address, as `overthink up` prints it: #sandbox=<id>&key=<owner key>. Kept for this
  * tab, then taken out of the address bar. WHY the fragment: browsers never send it to a server, so the key stays
  * out of logs and the Referer header.
+ * A walk-in (the server's / door) hands over only #sandbox=<id>&walkin=1: the key is an HttpOnly cookie the browser
+ * sends by itself, so no script here ever holds it.
  * @param {{set: function(string, *): void}} saved
  */
 function adoptFromAddress(saved) {
   try {
     const params = new URLSearchParams(String(globalThis.location?.hash || "").slice(1));
     const id = params.get("sandbox"), key = params.get("key");
+    if (id && !key && params.get("walkin") === "1" && /^[0-9a-f]{16}$/.test(id)) {
+      saved.set(SANDBOX_KEY, { id, token: null, ownerTokenId: "tok_1", walkin: true });
+      globalThis.history?.replaceState(null, "", globalThis.location.pathname + globalThis.location.search);
+      return;
+    }
     if (!id || !key) return;
     // The owner key is always the sandbox's first token (infrastructure/server/sandboxes.mjs create).
     saved.set(SANDBOX_KEY, { id, token: key, ownerTokenId: "tok_1" });
@@ -70,7 +90,7 @@ function adoptFromAddress(saved) {
  * The owner token is kept in sessionStorage so every app opened in this tab shares the same world.
  * @param {{baseUrl: string, storage?: Storage}} options
  */
-export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
+export function httpBackend({ baseUrl, storage = defaultStorage() }) {
   const saved = safeStore(storage);
   adoptFromAddress(saved);
   let sandbox = saved.get(SANDBOX_KEY);  // { id, token, ownerTokenId }
@@ -79,6 +99,9 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
 
   // The server says "No sandbox <id>." when a sandbox has gone; any other 404 is a missing route.
   const gone = (e) => e.status === 401 || (e.status === 404 && /^No sandbox/.test(e.message));
+  // A walk-in's desk is made by the server's front door, never by a page: when it has gone, go back to the door.
+  // The whole page goes, not just this app's window, or the desktop would open inside itself.
+  const backToTheDoor = () => { (globalThis.top || globalThis).location?.replace("/walk-in"); return new Promise(() => {}); };
 
   async function request(method, path, { body, token, role, session } = {}) {
     const headers = { "Content-Type": "application/json" };
@@ -100,7 +123,11 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
 
   async function create() {
     // The standard world: busy enough that a job has real work in a week (the demo world gets two contacts a week).
-    const json = await request("POST", "/sandboxes", { body: { size: "standard", scenario: "normal" } });
+    const json = await request("POST", "/sandboxes", { body: { size: "standard", scenario: "normal" } }).catch((e) => {
+      // A public site has no such route (--walk-in-only): the front door is the only way in.
+      if (e.status === 404 && globalThis.location) return backToTheDoor();
+      throw e;
+    });
     const owner = json.data.tokens.find((t) => t.owner);
     sandbox = { id: json.data.id, token: json.data.token, ownerTokenId: owner?.id ?? null };
     saved.set(SANDBOX_KEY, sandbox);
@@ -118,7 +145,7 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
     if (sandbox && !checking) {
       const sb = sandbox;
       checking = request("GET", `/sandboxes/${sb.id}/clock`, { token: sb.token }).then(() => true).catch((e) => {
-        if (gone(e) && sandbox === sb) { sandbox = null; saved.remove(SANDBOX_KEY); }
+        if (gone(e) && sandbox === sb) { const walkin = sb.walkin; sandbox = null; saved.remove(SANDBOX_KEY); if (walkin) return backToTheDoor(); }
         return true;
       });
     }
@@ -138,8 +165,10 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
       return await fn(sb);
     } catch (e) {
       if (!gone(e)) throw e;
+      const walkin = sandbox?.walkin;
       sandbox = null;
       saved.remove(SANDBOX_KEY);
+      if (walkin) return backToTheDoor();
       return fn(await ensure());
     }
   }
@@ -196,14 +225,17 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
         }
       });
     },
-    async trace(since) {
-      return withSandbox(async (sb) => (await request("GET", `/sandboxes/${sb.id}/trace?since=${since}`, { token: sb.token })).data.calls);
+    async trace(since, brief = false) {
+      return withSandbox(async (sb) => (await request("GET", `/sandboxes/${sb.id}/trace?since=${since}${brief ? "&brief=1" : ""}`, { token: sb.token })).data.calls);
     },
     async reset() {
       return withSandbox(async (sb) => (await request("POST", `/sandboxes/${sb.id}/reset`, { token: sb.token })).data);
     },
-    async tools(role) {
-      return withSandbox(async (sb) => (await request("GET", "/tools", { token: sb.token, role })).data.tools);
+    // WHY remembered: the list is the same all session (about 150 KB), and two parts of a page both asked for it.
+    tools(role) {
+      const key = role || "";
+      if (!toolLists.has(key)) toolLists.set(key, withSandbox(async (sb) => (await request("GET", "/tools", { token: sb.token, role })).data.tools).catch((e) => { toolLists.delete(key); throw e; }));
+      return toolLists.get(key);
     },
     async mintToken(role) {
       return withSandbox(async (sb) => (await request("POST", `/sandboxes/${sb.id}/tokens`, { token: sb.token, body: { role, label: "my AI" } })).data);
@@ -214,9 +246,12 @@ export function httpBackend({ baseUrl, storage = globalThis.sessionStorage }) {
     async inboxReply(messageId, text, role) {
       return withSandbox((sb) => request("POST", `/sandboxes/${sb.id}/inbox/${encodeURIComponent(messageId)}/reply`, { token: sb.token, role, body: { text } }));
     },
+    async inboxStatus(messageId, status) {
+      return withSandbox((sb) => request("POST", `/sandboxes/${sb.id}/inbox/${encodeURIComponent(messageId)}/status`, { token: sb.token, body: { status } }));
+    },
     async info() {
       const sb = await ensure();
-      return { baseUrl, sandboxId: sb.id, token: sb.token, ownerTokenId: sb.ownerTokenId };
+      return { baseUrl, sandboxId: sb.id, token: sb.token, ownerTokenId: sb.ownerTokenId, walkIn: sb.walkin === true };
     },
   };
 }
@@ -283,7 +318,7 @@ export function createClient({ baseUrl = defaultBaseUrl(), backend = null, stora
       const d = await be.describe();
       const wasReset = poll.lastSeq != null && d.calls < poll.lastSeq;
       if (poll.lastSeq == null || wasReset) poll.lastSeq = wasReset ? 0 : d.calls;
-      const entries = d.calls > poll.lastSeq ? await be.trace(poll.lastSeq) : [];
+      const entries = d.calls > poll.lastSeq ? await be.trace(poll.lastSeq, true) : [];
       if (entries.length) poll.lastSeq = entries.at(-1).seq;
       const moved = poll.lastNow != null && d.now !== poll.lastNow;
       if (entries.length || moved || wasReset) emit({ entries, now: d.now, previousNow: poll.lastNow, reset: wasReset, source: "poll" });
@@ -312,7 +347,7 @@ export function createClient({ baseUrl = defaultBaseUrl(), backend = null, stora
     /** Where the simulated clock is, and (when the server has it) the simulator's own day count. */
     async clock() {
       const [d, sim] = await Promise.all([be.describe(), be.simClock ? be.simClock().catch(() => null) : null]);
-      return { now: d.now, sandbox: d.id, size: d.size, scenario: d.scenario, calls: d.calls, day: sim?.day ?? null, started: sim?.started ?? null, seed: sim?.seed ?? null };
+      return { now: d.now, sandbox: d.id, size: d.size, scenario: d.scenario, calls: d.calls, day: sim?.day ?? null, started: sim?.started ?? null, seed: sim?.seed ?? null, tick: sim?.tick ?? null };
     },
     /** Moves time on. Splits long runs because the server takes at most 60 days per request. */
     async advance(days = 1) {
@@ -399,6 +434,11 @@ export function createClient({ baseUrl = defaultBaseUrl(), backend = null, stora
     async inboxReply(messageId, text, { role: as } = {}) {
       if (!be.inboxReply) return { ok: false, error: { code: "unavailable", message: "This business has no inbox." } };
       try { return await be.inboxReply(messageId, text, as || role); } catch (e) { return { ok: false, error: { code: e.code, message: e.message } }; }
+    },
+    /** Closes a waiting inbox message without a reply (`status` "closed"), or opens it again ("waiting"). Resolves like call(). */
+    async inboxStatus(messageId, status) {
+      if (!be.inboxStatus) return { ok: false, error: { code: "unavailable", message: "This business has no inbox." } };
+      try { return await be.inboxStatus(messageId, status); } catch (e) { return { ok: false, error: { code: e.code, message: e.message } }; }
     },
     /** Makes a key that can only ever act as one role: the safe thing to give an outside AI. */
     async mintToken(asRole) {

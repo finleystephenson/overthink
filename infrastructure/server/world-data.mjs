@@ -9,6 +9,7 @@ import { createWorld, loadState } from "../engine/all.js";
 import { attachPlan } from "../engine/levers.js";
 import { loadBusiness } from "../../simulation/simulator/data.mjs";
 import { listPictures } from "../../business/builder/world/comms-data.mjs";
+import { readFileSync } from "node:fs";
 
 export const DATA_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "business", "data");
 export const SIZES = ["demo", "standard"];
@@ -16,6 +17,7 @@ export const SIZES = ["demo", "standard"];
 const cache = new Map();
 let business = null;
 let pictures = null;
+let photos = null;
 
 /**
  * The data for one world. The plain world (business/data/world/<size>) is the business as it is; `bench: true` gives the
@@ -42,6 +44,8 @@ export function businessData() {
 function withPlan(world) {
   // WHY: list_post_pictures and create_social_post may only offer pictures that exist; read them once, share them.
   world.pictures = pictures ||= listPictures(DATA_DIR);
+  // The staff photos a made-up product may use (create_product checks a photo against this list).
+  world.photos = photos ||= JSON.parse(readFileSync(join(DATA_DIR, "..", "..", "applications", "lib", "site", "photos", "photos.json"), "utf8")).map((x) => x.file);
   const biz = businessData();
   const scale = world.state.company?.scale > 0 ? world.state.company.scale : 1;
   return attachPlan(world, { staff: biz.staff.staff, marketing_per_month: Math.round(biz.costs.marketing_per_month * scale * 100) / 100, on_cost_rate: biz.costs.on_cost_rate, days_per_month: biz.costs.days_per_month, work_days: biz.staff.days, day_start: biz.staff.day_start });

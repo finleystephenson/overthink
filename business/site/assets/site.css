@@ -46,6 +46,7 @@
 /* 2. Base and type ---------------------------------------------------------- */
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+html { overflow-x: clip; } /* the floating hero pictures may poke out; the page itself never scrolls sideways (about 40 px in a window) */
 body {
   margin: 0; background: var(--paper); color: var(--ink);
   font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased;
@@ -937,3 +938,10 @@ aside.panel { position: sticky; top: 96px; }
 .pdp-frame img.framed { object-fit: contain; scale: 1.12;
   -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 72%, transparent 100%);
           mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 72%, transparent 100%); }
+
+/* A phone: the menu's words and the brand mark are 44px to tap. */
+@media (pointer: coarse), (max-width: 640px) {
+  .nav a { padding-block: 12px; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; }
+  .brand, .mark { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; }
+  input, select, textarea { font-size: 16px; }
+}

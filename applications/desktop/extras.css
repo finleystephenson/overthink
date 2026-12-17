@@ -1,0 +1,16 @@
+/* The Expanza link on the menu bar, and the sticky note (extras.js). */
+.mb-item.made{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.mb-item.made img{display:block;transition:transform .5s cubic-bezier(.2,.75,.2,1)}
+.mb-item.made:hover img{transform:rotate(90deg)}
+/* Paper, not a pop-up: one quiet colour, the company's own lettering, and a corner that has started to lift. */
+.sticky{position:fixed;left:16px;bottom:16px;z-index:9000;width:212px;padding:16px 16px 8px;display:flex;flex-direction:column;color:#1D1E3C;font:400 13px/1.4 'Instrument Sans',system-ui,sans-serif;transform-origin:50% 0;animation:stick .6s .9s cubic-bezier(.2,.75,.2,1) backwards}
+.sticky::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(176deg,#FFE98F 0,#FFF0AE 18%,#FFF3BF 62%,#FFEBA0 100%);border-radius:1px 1px 26px 1px / 1px 1px 12px 1px}
+.sticky::after{content:"";position:absolute;z-index:-2;left:10px;right:8px;bottom:2px;height:26px;background:rgba(29,30,60,.38);filter:blur(9px);transform:rotate(-1.2deg) translateY(5px)}
+.sticky b{font:800 16.5px/1.08 'Anybody','Instrument Sans',system-ui,sans-serif;font-stretch:118%;letter-spacing:-.01em;margin-bottom:8px}
+.sticky p{margin:0;color:#3B3C58}
+.sticky button{margin:2px 0 0 -8px;align-self:flex-start;padding:6px 8px;border:0;background:none;color:#1D1E3C;font:600 13px/1.2 'Instrument Sans',system-ui,sans-serif;cursor:pointer;border-radius:8px;text-decoration:underline;text-decoration-color:rgba(29,30,60,.3);text-underline-offset:4px}
+.sticky button:hover{text-decoration-color:currentColor}.sticky button:focus-visible{outline:2px solid #1D1E3C}
+.sticky.gone{transform:rotate(6deg) translateY(46px);opacity:0;transition:transform .3s ease-in,opacity .3s}
+@keyframes stick{from{opacity:0;transform:translateY(-14px) rotate(1.5deg)}}
+@media (max-width:760px){.mb-item.made span,.mb-item.full{display:none}.sticky{z-index:1;left:auto;right:18px;width:250px;font-size:14px;bottom:calc(22px + env(safe-area-inset-bottom))}.sticky button{min-height:44px}}
+@media (prefers-reduced-motion:reduce){.sticky{animation:none}.sticky.gone{transition:none}.mb-item.made img{transition:none}}

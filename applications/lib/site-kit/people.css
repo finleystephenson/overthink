@@ -1,0 +1,26 @@
+/* Suggestions under a "To" box, and the small contact card. Neutral so every app can wear it. */
+.pp-list{position:absolute;left:0;right:0;top:100%;z-index:60;margin-top:4px;background:#fff;border-radius:12px;box-shadow:0 0 0 1px rgba(20,20,40,.12),0 14px 34px -10px rgba(20,20,40,.3);padding:5px;max-height:300px;overflow:auto;font:400 13.5px/1.3 var(--font,system-ui,sans-serif);color:#1d1e3c}
+.pp-item{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:9px;cursor:pointer}
+.pp-item.on,.pp-item:hover{background:rgba(29,30,60,.07)}
+.pp-t{display:flex;flex-direction:column;min-width:0;flex:1}
+.pp-t b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-t span{color:#6b6d84;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-a{color:#8e90a6;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
+.pp-none{padding:10px;color:#6b6d84}
+.pp-av{display:grid;place-items:center;border-radius:99px;font-weight:600;color:#33363D;flex:none}
+[data-person]{cursor:pointer}
+[data-person]:hover{text-decoration:underline;text-decoration-color:rgba(127,127,127,.5);text-underline-offset:2px}
+.pp-card{position:fixed;z-index:95;width:282px;background:#fff;border-radius:14px;padding:14px;box-shadow:0 0 0 1px rgba(20,20,40,.12),0 22px 50px -14px rgba(20,20,40,.4);font:400 13.5px/1.35 var(--font,system-ui,sans-serif);color:#1d1e3c;animation:pp-in .16s cubic-bezier(.2,.75,.2,1)}
+@keyframes pp-in{from{opacity:0;transform:translateY(-5px) scale(.98)}}
+.pp-head{display:flex;gap:12px;align-items:center}
+.pp-photo{width:64px;height:64px;border-radius:14px;overflow:hidden;flex:none;background:#e3e6eb}
+.pp-photo img{width:100%;height:100%;object-fit:cover;object-position:50% 22%}
+.pp-head .pp-t b{font-size:15px}
+.pp-mail{margin:10px 0 0;color:#6b6d84;font-size:12.5px;overflow:hidden;text-overflow:ellipsis}
+.pp-acts{display:flex;gap:6px;margin-top:12px}
+.pp-acts button{flex:1;text-align:center;padding:0 8px;height:32px;border-radius:9px;background:rgba(29,30,60,.07);font-weight:600;font-size:13px;cursor:pointer;border:0;color:inherit;font-family:inherit;transition:background .15s,transform .1s}
+.pp-acts button:hover{background:rgba(29,30,60,.13)}
+.pp-acts button:active{transform:scale(.97)}
+.pp-acts button:focus-visible,.pp-item:focus-visible{outline:2px solid #1d1e3c;outline-offset:1px}
+.pp-book{margin-top:10px;font-size:11.5px;color:#8e90a6}
+@media (prefers-reduced-motion:reduce){.pp-card{animation:none}}

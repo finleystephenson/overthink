@@ -108,6 +108,16 @@ export function listInbox(inbox, { owner, status = "waiting" }) {
   return inbox.messages.filter((m) => status === "all" || m.status === status).map((m) => viewMessage(m, { owner }));
 }
 
+/** Closes (or opens again) a waiting message without a reply: a person at a help desk may decide nothing needs saying. */
+export function setStatus(inbox, messageId, status) {
+  if (status !== "closed" && status !== "waiting") fail("invalid_input", 'Send { "status": "closed" } or { "status": "waiting" }.');
+  const msg = inbox.messages.find((m) => m.id === messageId) || fail("not_found", `No inbox message ${messageId}.`);
+  if (status === "closed" && msg.status !== "waiting") return msg;
+  if (status === "waiting" && msg.status !== "closed") fail("rule_violation", `${messageId} is not closed.`);
+  msg.status = status;
+  return msg;
+}
+
 /** Record a reply in the conversation; if the script has a follow-up, the customer writes again. */
 export function reply(st, inbox, messageId, { role, text }) {
   if (typeof text !== "string" || !text.trim()) fail("invalid_input", 'Send { "text": "your reply" }.');

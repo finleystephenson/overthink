@@ -48,17 +48,21 @@ export class SandboxStore {
     if (persistDir) this.#loadPersisted();
   }
 
-  create({ size = "demo", scenario = "normal", seed = 1, bench = false } = {}) {
+  /**
+   * @param {{ state: string, inbox: string, world?: object }=} o.from A starting point made earlier (walk-in.mjs): its saved text is
+   *   shared by every desk that starts there, and `world` is a company already built from it. Server code only, never a request.
+   */
+  create({ size = "demo", scenario = "normal", seed = 1, bench = false, from = null } = {}) {
     if (!SIZES.includes(size)) fail("invalid_input", `"size" must be one of: ${SIZES.join(", ")}.`);
     if (typeof bench !== "boolean") fail("invalid_input", '"bench" must be true or false.');
     if (!Number.isInteger(seed) || seed < 0) fail("invalid_input", '"seed" must be a whole number, 0 or more.');
     this.sweep();
     if (this.sandboxes.size >= this.maxSandboxes) fail("unavailable", `The server already holds ${this.maxSandboxes} sandboxes. Delete one or wait for an idle one to expire.`, 503);
     // WHY: the plain world is the business as it is; the bench world adds the hand-written stories the benchmark uses.
-    const world = freshWorld(size, { bench });
-    applyScenario(world, scenario, { bench });
-    const inbox = buildInbox(world.state, scenario, { bench });
-    const start = { state: JSON.stringify(world.state), inbox: JSON.stringify(inbox) };
+    const world = from ? from.world || worldFromState(size, from.state, { bench }) : freshWorld(size, { bench });
+    if (!from) applyScenario(world, scenario, { bench });
+    const inbox = from ? JSON.parse(from.inbox) : buildInbox(world.state, scenario, { bench });
+    const start = from ? { state: from.state, inbox: from.inbox } : { state: JSON.stringify(world.state), inbox: JSON.stringify(inbox) };
     const id = randomBytes(8).toString("hex");
     const sb = { id, size, bench, scenario, seed, created_at: new Date(this.clock()).toISOString(), lastUsed: this.clock(), world, inbox, start, tokens: [], sessions: new Map(), trace: [], seq: 0, live: null, liveSaved: null };
     const { token } = mintToken(sb, { owner: true, label: "owner" });

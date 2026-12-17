@@ -1,0 +1,25 @@
+/* People: the list of colleagues, in the desktop's colours. */
+:root{--font:'Instrument Sans',system-ui,sans-serif;--ink:#1D1E3C;--ink-2:#5D5F78;--ink-3:#8E90A6;--rule:#E4E2DA;--paper:#F8F7F3;--orange:#FF7433;--lime:#B5E53A}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:400 14px/1.45 var(--font);color:var(--ink);background:var(--paper)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+.pp{max-width:640px;margin:0 auto;padding:22px 22px 40px}
+h1{font:600 20px/1.2 var(--font);margin:0 0 4px}
+.sub{margin:0 0 16px;color:var(--ink-2)}
+.said{min-height:22px;margin:0 0 10px;color:var(--ink-2);font-size:13px}.said.bad{color:#B4261A}
+.list{list-style:none;margin:0 0 18px;padding:0;background:#fff;border-radius:12px;box-shadow:inset 0 0 0 1px var(--rule)}
+.who{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--rule)}
+.who:last-child{border-bottom:0}
+.av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--paper);box-shadow:inset 0 0 0 1px var(--rule);font-weight:600;font-size:12px}
+.who b{display:block;font-weight:600}.who small{color:var(--ink-3)}
+.acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.b{height:30px;padding:0 10px;border-radius:8px;box-shadow:inset 0 0 0 1px #D5D8DE;background:#fff;font-size:13px}
+.b:hover{background:var(--paper)}.b:disabled{opacity:.45;cursor:default}
+.b.warn.armed{background:var(--orange);color:#fff;box-shadow:none}
+.hire{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px;background:#fff;border-radius:12px;box-shadow:inset 0 0 0 1px var(--rule)}
+.hire h2{flex:1 0 100%;margin:0;font:600 13px/1 var(--font);color:var(--ink-2)}
+.hire input,.hire select{height:32px;padding:0 9px;border-radius:8px;border:0;box-shadow:inset 0 0 0 1px #D5D8DE;background:#fff}
+.hire input[name=name]{width:150px}.hire input[name=hours]{width:70px}
+@media (max-width:520px){.who{grid-template-columns:34px 1fr}.acts{grid-column:1/-1;justify-content:flex-start}}

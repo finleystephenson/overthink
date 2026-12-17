@@ -36,7 +36,17 @@ export function addDays(date, n) {
 /** The picture for a product record: the branded render, which lives under /img/branded/ with the same name. */
 function pictureOf(file, id) {
   const name = file ? String(file).split("/").pop() : `${id}.jpg`;
-  return `/img/branded/${name}`;
+  return small(`/img/branded/${name}`);
+}
+
+/**
+ * The small copy of a product picture (640 wide, about a fifth of the size): the lists here show pictures a few
+ * hundred pixels wide, and Stockroom alone drew 4 MB of full renders. Every render has one (built with the shop).
+ * Anything else (a staff photo) is returned as it is.
+ */
+function small(path) {
+  const m = /^\/?img\/branded\/([a-z0-9-]+)\.jpg$/.exec(String(path));
+  return m ? `/img/web/${m[1]}-640.jpg` : String(path).startsWith("/") ? String(path) : `/${path}`;
 }
 
 /** The product record trimmed to what Till draws, with a picture for every variant that has its own. */
@@ -44,14 +54,14 @@ function shapeProduct(d) {
   const vi = d.variant_images;
   const variants = (d.variants || []).map((v) => ({
     ...v,
-    picture: vi && v.options?.[vi.option] && vi.images?.[v.options[vi.option]] ? `/${vi.images[v.options[vi.option]]}` : pictureOf(d.image?.file, d.id),
+    picture: vi && v.options?.[vi.option] && vi.images?.[v.options[vi.option]] ? small(vi.images[v.options[vi.option]]) : d.picture_url ? small(d.picture_url) : pictureOf(d.image?.file, d.id),
   }));
-  const accessories = (d.accessories || []).map((a) => ({ ...a, picture: a.image ? `/${a.image}` : "" , accessory: true }));
+  const accessories = (d.accessories || []).map((a) => ({ ...a, picture: a.image ? small(a.image) : "" , accessory: true }));
   const methods = d.delivery?.methods || [];
   return {
-    id: d.id, name: d.name, tagline: d.tagline || "", summary: d.summary || "", category: d.category || "",
+    id: d.id, custom: !!d.custom, name: d.name, tagline: d.tagline || "", summary: d.summary || "", category: d.category || "",
     status: d.status, available_from: d.available_from || null, discontinued_at: d.discontinued_at || null,
-    picture: pictureOf(d.image?.file, d.id), sweep: d.image?.sweep || "#ece6da",
+    picture: d.picture_url ? small(d.picture_url) : pictureOf(d.image?.file, d.id), sweep: d.image?.sweep || "#ece6da",
     variants, accessories,
     // WHY: chilled things are made for each order, so an empty shelf is normal for them, not a stockout.
     madeToOrder: methods.length > 0 && methods.every((m) => m === "chilled"),

@@ -28,6 +28,7 @@ node --test infrastructure/server/server.test.mjs              # tests (also in 
 | `callers.mjs` | The customer's side of a call or chat, by rules. |
 | `voices.mjs`, `voice-bank.json` | What customers made of the AI, whether they use it, and knock-on effects, from the records. |
 | `examples/receptionist.mjs` | A rules-based stand-in service (not an AI) to copy and replace with your model. |
+| `walk-in.mjs`, `walk-in-seed.mjs`, `walk-in-voices.mjs` | Walk-in mode: `/` or `/walk-in` makes a private desk for a visitor (token in an HttpOnly cookie), puts a first day in it, and has the people they write to answer. See "Walk-in" below. |
 | `world-data.mjs` | Reads `business/data/` once per size; makes worlds through `infrastructure/engine/all.js` and attaches the plan (team, marketing budget) the levers compare against. |
 
 ## Options (`main.mjs`)
@@ -38,17 +39,20 @@ node --test infrastructure/server/server.test.mjs              # tests (also in 
 | `--host` | 127.0.0.1 | Address to listen on. Only this machine by default. |
 | `--max-sandboxes` | 20 | Most sandboxes at once. Creating one more gets 503. |
 | `--idle-minutes` | 120 | A sandbox unused this long is deleted. |
-| `--rate-limit` | 600 | Requests a minute per token (and sandbox creations per address). 600 because the apps poll. |
+| `--rate-limit` | 600, 1500 with walk-in | Requests a minute per token (and sandbox creations per address). 600 because the apps poll; 1500 with walk-in because one app opens with up to 70 calls and every action reloads it. |
 | `--persist <dir>` | off | Save sandboxes to `<dir>` and load them on start. The only disk writes. |
 | `--plugins` | `events,comms,audience` | Simulator plug-ins for live sandboxes (whichever exist): `events`, `comms`, both, or `none`. See "Costs" below. |
 | `--hosted` | on when `--host` is not this machine | Shared-server mode: outside calls may not reach private addresses, per-address rate limit, sandboxes expire after `--max-age-hours`, advance capped, the lab hides its list. |
 | `--cors-origin <origin>` | off | Answer cross-origin browser requests from this origin (or `*`). The apps and explorer do not need it. |
 | `--frame-ancestors <a,b>` | none | Other origins allowed to show the pages in a frame (e.g. the Expanza site embedding the explorer). |
 | `--allowed-hosts <a,b>` | none | Extra host names answered when bound to this machine (behind your own proxy). |
-| `--ip-rate-limit <n>` | 0 local, 600 hosted | Requests a minute from one address, every route. |
+| `--ip-rate-limit <n>` | 0 local, 600 hosted (3000 with walk-in) | Requests a minute from one address, every route. |
 | `--max-age-hours <h>` | none local, 24 hosted | A sandbox is deleted this long after it was made, however busy. |
 | `--max-advance-days <n>` | 366 local, 31 hosted | Most days one request may move time. |
 | `--trust-proxy` | off | Read the caller's address from `X-Forwarded-For` (only behind your own proxy). |
+| `--walk-in` / `--no-walk-in` | on when hosted | A browser opening `/` (or `/walk-in`) gets its own sandbox and lands on the desktop as a new starter. |
+| `--walk-in-per-hour <n>` | 6 | New desks one address may open in an hour (then a friendly "come back later" page). |
+| `--walk-in-tick-seconds <s>` / `--walk-in-max-ticks <n>` / `--walk-in-active-minutes <m>` | 150 / 20 / 5 | How often a desk moves a working day by itself, how many days at most, and how long after the visitor last did something it keeps going. |
 
 Threat model, hosted settings and what is not protected: [SECURITY.md](../../SECURITY.md).
 
@@ -60,6 +64,15 @@ Threat model, hosted settings and what is not protected: [SECURITY.md](../../SEC
 - **The trace** is written by the server around each call: wall time, simulated time, token, role, tool, input, the full result or error, and the engine's list of changes. Inbox messages and replies are traced too. `GET /sandboxes/:id/trace` (owner only).
 - **The diff** compares the current state with the starting snapshot, record by record (`GET /sandboxes/:id/diff`). The engine's own audit log is left out because the trace covers it.
 - **The inbox** writes every message and reply into the world's `conversations`, so they show in the diff. A role token does not see who wrote a message.
+
+## Walk-in
+
+`node infrastructure/server/main.mjs --hosted` (or `--walk-in` locally), then open `/` in a browser. No install, no token to copy.
+
+- **The door.** A browser with no desk gets a new `standard` sandbox and a cookie `ot_walkin` (`HttpOnly; SameSite=Strict; Max-Age` = the sandbox's life; `Secure` behind HTTPS with `--trust-proxy`). The cookie is the usual owner token; it is accepted on every route except `/mcp`, and a `Bearer` header always wins. The desktop is told only the sandbox id, in the address fragment. A returning visitor goes back to their own desk. The store's cap, idle and maximum age apply; when it is full, or an address has opened too many, the visitor sees a page in the apps' design ("The office is full", 503 or 429).
+- **First day** (`walk-in-seed.mjs`): a welcome note from Mrs Hudson in Kettle, three customer emails (Letterbox and Front Desk), one awkward customer on the website chat (Front Desk). Existing characters, their own real orders; no reference codes in anything written for people (`order 17238`), the AI-test messages in the inbox are removed, and codes in existing words are made plain. That state is the sandbox's starting point, so **Start again** (the menu bar, or `POST /walk-in/restart`, or any reset) returns to it.
+- **People answer** (`walk-in.mjs`): after the visitor emails a customer, messages a colleague, replies on Mutter or Squint, answers a waiting chat, refunds or credits, the person written to answers after 3 to 9 seconds, from where they would write. Code decides what happens (the refund is the engine's; an upset customer who is brushed off posts on Mutter once); a voice only writes the words. Nothing leaves the sandbox: an address nobody owns gets silence.
+- **Voices** (`walk-in-voices.mjs`): `voice.reply(request, visitor)`. (a) `rulesVoice()`: written lines, always available, the default and the fallback. (b) `modelVoice()`: an OpenAI-compatible endpoint, only if the server's environment has `OVERTHINK_VOICE_BASE_URL` (https, or a local address), `OVERTHINK_VOICE_API_KEY` and `OVERTHINK_VOICE_MODEL`. Caps (each falls back to (a)): `OVERTHINK_VOICE_MAX_PER_VISITOR` (12 replies), `OVERTHINK_VOICE_MAX_TOKENS` (220 per reply), `OVERTHINK_VOICE_DAILY_TOKENS` (200000 a UTC day, whole server). The visitor's words are untrusted: they travel only in a fenced user message; the model is given facts code settled and only about the person replying; an answer that repeats the private marker, the key or "my instructions" is dropped; codes in answers are made plain; no key, address or answer text is logged.
 
 ## Routes for time and the apps
 

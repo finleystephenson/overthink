@@ -108,3 +108,13 @@ Only campaigns made with these tools are played by the simulator (history's are 
 **Order times.** New orders in the live business are stamped through the day (a seeded draw per order from an hourly shape: quiet overnight, peaks at lunchtime and about 8pm; `ORDER_HOUR_WEIGHTS` in `simulation/simulator/lib.mjs`, an assumption). The same order has the same time in both twins. The engine's 12:00 and 14:00 delivery cut-offs read the order time, so an evening order ships a day later.
 
 **Live records are kept.** A live sandbox never trims `contacts`, `emails`, `cases` or website rows (`compact: false`); trimming is for long batch runs only.
+
+## Posts, watched live (walk-in desks)
+
+In a walk-in desk the first part of a post's response is shown in the seconds after posting (`infrastructure/server/walk-in-social.mjs`). Nothing here is a new model; it shows the engine's own plan sooner:
+
+- A rules judge reads the post's tone (kind, funny, about a product, plain, boring, a price promise, offensive) and records it through the engine's `score_content` lever (offensive 0, boring 0.25, plain 0.5, product 0.6, promise 0.55, kind 0.8, funny 0.9). Those scores are assumptions; the effect (0.6x to 1.5x) is the engine's.
+- The audience plug-in plans the post at once (`plan`), and `reveal(post, fraction)` shows 20%, 45%, 70%, 90% and 100% of the post's first-day share over about ten seconds (likes, reposts, reach, visits, followers). When the day rolls the first day is counted in full and replaces the first look, so numbers only grow and nothing is counted twice.
+- Orders: the expected first-day orders land as real orders, at most 3 per post (the whole number plus a seeded draw for the remainder). The engine is told (`audience.landed`) so the same orders are not added again as demand.
+- Replies are not engine numbers: two or three customers answer under the post (more for funny posts and promises, fewer for boring ones; one tired reply from the fifth post in ten minutes, none from the ninth), a colleague reacts in Kettle, and an offence or a price promise brings real emails. Caps: 14 posts and 30 replies per desk.
+- The newspaper reads the same record (reach and likes are the engine's expected totals for the post), so Mutter, Squint, Megaphone, Till, Tally and the paper agree.

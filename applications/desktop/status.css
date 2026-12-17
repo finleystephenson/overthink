@@ -1,0 +1,35 @@
+/* The status strip: three small figures in the menu bar, in the desktop's own colours. */
+.strip{display:flex;align-items:center;gap:6px}
+.strip[hidden]{display:none}
+.st{position:relative;display:flex;align-items:baseline;gap:7px;height:26px;padding:0 10px;border-radius:8px;overflow:hidden;color:var(--ink-2);font-size:13px;white-space:nowrap;transition:background .6s var(--ease)}
+.st:hover{background:var(--hover)}
+.st .k{font-size:11.5px;color:var(--ink-3);align-self:center}
+.st .v{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;align-self:center}
+.st .d{font-size:11px;color:var(--ink-3);align-self:center;font-variant-numeric:tabular-nums}
+.st .d[data-dir=up]{color:#5d8a00}.st .d[data-dir=down]{color:#c4501a}
+.st .bar{position:absolute;left:10px;right:10px;bottom:2px;height:2px;border-radius:2px;background:rgba(29,30,60,.08)}
+.st .bar i{display:block;height:100%;border-radius:2px;background:var(--sky);transition:width .8s var(--ease),background .8s var(--ease)}
+.st[data-level=good] .bar i{background:var(--lime)}
+.st[data-level=mid] .bar i{background:var(--yellow)}
+.st[data-level=low] .bar i{background:var(--orange)}
+.st.is-up{animation:st-up 1.4s var(--ease)}
+.st.is-down{animation:st-down 1.4s var(--ease)}
+@keyframes st-up{0%{background:rgba(181,229,58,.55)}100%{background:transparent}}
+@keyframes st-down{0%{background:rgba(255,116,51,.35)}100%{background:transparent}}
+/* the menu bar is too narrow for everything on one line: the strip takes a row of its own under it (also on a phone) */
+@media (max-width:1180px){
+  :root{--mb-h:66px}
+  .menubar{height:var(--mb-h);align-items:flex-start}
+  .menubar .mb-left,.menubar .mb-right{height:36px}
+  .menubar .strip{position:absolute;left:0;right:0;top:36px;height:30px;justify-content:center}
+}
+@media (max-width:520px){.mb-co{font-size:0!important}.st{padding:0 7px}.st .k{font-size:11px}}
+@media (min-width:1181px){.strip{position:absolute;left:50%;transform:translateX(-50%)}}
+
+/* A phone: both rows of the bar are 44px high, so every word and figure in them can be tapped with a thumb. */
+@media (pointer:coarse),(max-width:700px){
+  :root{--mb-h:88px}
+  .menubar .mb-left,.menubar .mb-right{height:44px}
+  .menubar .strip{top:44px;height:44px}
+  .st{height:44px}
+}

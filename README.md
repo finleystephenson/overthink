@@ -4,7 +4,7 @@
 
 **An open-source sandbox for testing AI in a business environment.**
 
-![The sandbox desktop: the Calendar and Letterbox apps of Overthought & Co. open in windows, with the dock of the company's apps below](docs/screenshot.png)
+![The desktop of Overthought & Co.: the shop's website and the company's email open in windows, with a dock of the company's apps below](docs/screenshot.png)
 
 ## What it is
 
@@ -13,6 +13,33 @@ Overthink is a sandbox: a pretend world on your own computer where an AI product
 At its centre is **Overthought & Co.**, a small UK online shop that does not exist. It has everything a real one has: customers, a team of eleven, suppliers, five years of history, its own email, calendar, help desk, team chat, accounts and social media, and a wider world around it with rival shops, an economy and the news.
 
 Everything works, and nothing real happens. An email your AI sends lands in the shop's inbox. A refund it gives moves money in the accounts. A customer it upsets may post about it. But no real email, payment or post ever leaves the sandbox, and you can put the whole business back to where it started at any time.
+
+## Run the place yourself
+
+Besides testing an AI, you can sit down at the company's computer and run it. Answer customers, message the team, change prices, refund people, post on social media. Customers and colleagues write back, the money moves, and The Daily Overthinker reports on what you did.
+
+| | | |
+| --- | --- | --- |
+| ![An email conversation with a customer in Letterbox](docs/images/letterbox.jpg) | ![A post about the delivery van on Mutter](docs/images/mutter.jpg) | ![The front page of The Daily Overthinker](docs/images/daily-overthinker.jpg) |
+
+```sh
+git clone https://github.com/finleystephenson/overthink && cd overthink
+pnpm install && node bin/ensure-world.mjs
+node infrastructure/server/main.mjs --hosted --walk-in-only --port 4747 --plugins events,audience
+```
+
+Then open `http://localhost:4747`. Every visitor gets a private copy of the company that is deleted after a few hours.
+
+Replies are written lines until you give it a model. Put these in a `.env` file, and add `--env-file=.env` after `node`:
+
+```sh
+OVERTHINK_VOICE_BASE_URL=https://openrouter.ai/api/v1   # any OpenAI-compatible endpoint
+OVERTHINK_VOICE_API_KEY=
+OVERTHINK_VOICE_MODEL=
+OVERTHINK_VOICE_MODE=always                             # or smart, which uses the model less
+```
+
+What visitors type then goes to that provider. There are limits per visitor and per day. To put it online, see [`deploy/`](deploy/README.md).
 
 ## Try it in one sentence
 
@@ -78,9 +105,9 @@ We build the environment, not the experiments. Your agent plans the test; Overth
 
 - **Not a forecast.** Results are facts about a simulated business, not predictions about a real one.
 - **Not real people.** The customers and staff are characters from out-of-copyright books, given realistic circumstances. Everything is synthetic.
-- **Not an AI.** No model runs inside Overthink. Your agent and your product bring their own.
+- **Not an AI.** No model runs inside Overthink. Your agent and your product bring their own, and the characters only use one if you give them a key.
 - **Not a benchmark.** There is no leaderboard. Everyone gets their own results from their own tests.
-- **Not a hosted service.** It runs on your machine, for one developer at a time.
+- **Not a hosted service for testing.** Tests run on your machine, for one developer at a time.
 
 ## The code
 

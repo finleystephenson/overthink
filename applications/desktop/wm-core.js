@@ -114,7 +114,7 @@ export function createWindows({ storage = null, area }) {
     const step = opened % 8;
     const x = Math.round((work.w - w) / 2 - 3.5 * CASCADE + step * CASCADE);
     const y = work.top + 20 + step * CASCADE;
-    return { ...clampRect({ x, y, w, h }, work), max: false };
+    return { ...fitRect({ x, y, w, h }, work), max: false };  // fitRect: a late step of the cascade must not sink behind the dock
   }
 
   /** The windows from back to front. */

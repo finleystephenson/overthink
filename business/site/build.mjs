@@ -613,6 +613,7 @@ for (const p of policies) {
 
 // ---------- working pages: the frames only. assets/app.js fills them using the business engine. ----------
 const shell = (file, title, h, view, sub = "", extra = {}) => page({ file, title, view, ...extra, body: `${extra.top || ""}${titleBlock(h, sub)}<div class="wrap"><div data-app="${view}"><p class="muted">This page needs JavaScript.</p></div></div>` });
+page({ file: "mine.html", title: "Made up", view: "mine", active: "Shop", desc: "A product made up at Overthought & Co.", index: false, body: `<div class="wrap"><div data-app="mine"><p class="muted">This page needs JavaScript.</p></div></div>` });
 shell("bag.html", "Bag", "Your bag.", "bag", "", { active: "Bag", top: steps(0), desc: "What's in your bag.", index: false });
 shell("checkout.html", "Checkout", "Checkout.", "checkout", "", { top: steps(1), desc: "Your details, delivery and payment.", index: false });
 shell("order.html", "Your order", "Your order.", "order", "", { desc: "The details of one order: items, parcels and what you can do next.", index: false });

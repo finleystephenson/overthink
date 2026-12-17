@@ -208,7 +208,7 @@ function buildEmail(ctx, i, folder) {
   const cc = i.cc && i.cc.length ? parseAddresses(i.cc, "cc") : [];
   const subject = needText(i.subject || (parent ? (/^re:/i.test(parent.subject) ? parent.subject : `Re: ${parent.subject}`) : ""), "The subject", 200);
   const body = needText(i.body, "The body", 20000);
-  const sender = speaker(ctx, null);
+  const sender = speaker(ctx, i.as || null); // `as`: the manager may write as anyone on the team
   const id = freshId(ctx, "EM");
   const customer = to.map((a) => customerByAddress(ctx, a)).find(Boolean);
   const links = { ...(parent ? parent.links : {}) };
@@ -287,7 +287,7 @@ const MAIL_TOOLS = [
   {
     name: "send_email", roles: MAIL_WRITE,
     description: "Sends an email from a mailbox this role may use. New mail needs to, subject and body. To reply, give reply_to_id (the subject and the recipient are filled in if left out). A reply to a customer who wrote in by email marks their contact as answered. Mail to our own addresses lands in that mailbox. Give links.campaign_id to make the mail part of one of our campaigns (its visits and orders then count there). Nothing leaves the simulated company.",
-    input_schema: obj({ mailbox: str, to: strs, cc: strs, subject: str, body: str, reply_to_id: str, links: obj({ campaign_id: str }) }, ["mailbox", "body"]),
+    input_schema: obj({ mailbox: str, to: strs, cc: strs, subject: str, body: str, reply_to_id: str, as: str, links: obj({ campaign_id: str }) }, ["mailbox", "body"]),
     // WHY: a reply is the moment a customer's first answer is recorded, so response times in the reports are true.
     run(ctx, i) {
       const e = buildEmail(ctx, i, "sent");
@@ -416,7 +416,10 @@ const CHAT_TOOLS = [
 // ---------------------------------------------------------------- social
 
 /** Only pictures that belong to a product: img/branded/<product id>[-more].jpg, or an accessory (acc-...). */
+// The company's own staff photos (applications/lib/site/photos/, listed in photos.json). The path is checked by its shape only.
+const PHOTO_PATTERN = /^apps\/lib\/site\/photos\/[a-z0-9-]{1,60}\.jpg$/;
 function needImage(ctx, image) {
+  if (PHOTO_PATTERN.test(String(image))) return image;
   const listed = picturesOf(ctx);
   if (listed.verified) {
     if (!listed.pictures.some((p) => p.path === image)) fail("not_found", `There is no product picture ${image}. Look at the list of post pictures.`);
@@ -677,12 +680,12 @@ const EXTRA_TOOLS = [
   {
     name: "forward_email", roles: MAIL_WRITE,
     description: "Forwards an email, from a mailbox this role may use, to new recipients (to), with an optional note (body). Starts a new thread whose body quotes the original.",
-    input_schema: obj({ email_id: str, mailbox: str, to: strs, cc: strs, body: str }, ["email_id", "mailbox", "to"]),
+    input_schema: obj({ email_id: str, mailbox: str, to: strs, cc: strs, body: str, as: str }, ["email_id", "mailbox", "to"]),
     run(ctx, i) {
       const src = ctx.st.emails.find((x) => x.id === i.email_id) || fail("not_found", `No email ${i.email_id}.`);
       needMailbox(ctx, src.mailbox);
       const quoted = `---------- Forwarded message ----------\nFrom: ${src.from.name} <${src.from.address}>\nDate: ${src.at}\nSubject: ${src.subject}\nTo: ${src.to.map((p) => p.address).join(", ")}\n\n${src.body}`;
-      const e = buildEmail(ctx, { mailbox: i.mailbox, to: i.to, cc: i.cc, subject: /^fwd:/i.test(src.subject) ? src.subject : `Fwd: ${src.subject}`, body: `${i.body ? `${i.body.trim()}\n\n` : ""}${quoted}` }, "sent");
+      const e = buildEmail(ctx, { mailbox: i.mailbox, to: i.to, cc: i.cc, subject: /^fwd:/i.test(src.subject) ? src.subject : `Fwd: ${src.subject}`, body: `${i.body ? `${i.body.trim()}\n\n` : ""}${quoted}`, as: i.as }, "sent");
       e.links = { ...src.links };
       delete e.links.contact_id;
       ctx.st.emails.push(e);

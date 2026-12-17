@@ -1,0 +1,16 @@
+/* A phone, or any touch screen: easy to hit, no zoom on focus, nothing hidden behind the keyboard.
+   Loaded after each app's own styles. Rules: a tap target is at least 44px; a text box is at least 16px
+   (smaller makes iPhones zoom in when it is focused and never zoom back); nothing needs hover. */
+@media (pointer: coarse), (max-width: 700px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]), select, textarea { font-size: 16px !important; }
+  button, .btn, [role=button], a.btn, summary, .iconbtn, select { min-height: 44px; }
+  button:not(.row):not(.prod):not(.card):not(.line):not(.linkrow):not(.tile) { min-width: 44px; }
+  textarea { min-height: 44px; }
+  #home, .brand, a[aria-label] { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .btn.sm { min-height: 44px; padding-inline: 14px; }
+  input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select { min-height: 44px; }
+  /* what shows on hover is always shown */
+  .row .acts, .msg .tools, [data-hover-only] { opacity: 1 !important; visibility: visible !important; }
+  /* the keyboard: a box that is focused is brought into view above it */
+  textarea, input { scroll-margin-bottom: 120px; }
+}

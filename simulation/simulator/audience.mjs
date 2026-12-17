@@ -57,6 +57,25 @@ export function audiencePlugin({ rates, products, commsData = null }) {
      * start from the rules' reach and replace what people do (a record that already has `audience` is never re-planned).
      */
     plan(state, seed) { planNew(state, seed); },
+    /**
+     * Shows the first part of a post's first day now, while the visitor watches (the walk-in desk calls this a few times in the
+     * seconds after a post). It never invents anything: it is `fraction` of the same share of the same plan the day will count
+     * in full, so numbers only grow, and when the day is counted it replaces this (see afterDay). Returns what is shown, or null.
+     * @param {object} state
+     * @param {object} post A record planned by plan().
+     * @param {number} fraction 0 to 1
+     */
+    reveal(state, post, fraction) {
+      const a = post.audience;
+      if (!a?.plan || a.days_counted || a.kind !== "social_post") return null;
+      let total = 0;
+      for (let i = 0; i < a.window; i++) total += Math.exp(-i / a.tau);
+      const part = Math.max(0, Math.min(1, fraction)) / total;   // the first day's share is exp(0) / total
+      for (const [k, v] of Object.entries(a.plan)) a.so_far[k] = v * part;
+      a.shown = Object.fromEntries(Object.entries(a.so_far).map(([k, v]) => [k, k === "revenue" ? Math.round(v * 100) / 100 : r1(v)]));
+      a.early = true;
+      return { shown: a.shown, firstDayShare: 1 / total };
+    },
     /** Start of a day: plan anything new, then turn today's share of visits into extra demand. */
     modifiers({ state, date, seed, data }) {
       planNew(state, seed);
@@ -64,7 +83,8 @@ export function audiencePlugin({ rates, products, commsData = null }) {
       for (const item of activeItems(state, date)) {
         const share = dayShare(item.audience, date);
         if (!share) continue;
-        const orders = item.audience.plan.orders * share;
+        // Orders already placed in the first seconds (a walk-in desk lands them for real) are not added a second time.
+        const orders = Math.max(0, item.audience.plan.orders * share - (dayNo(date) === item.audience.first_day ? item.audience.landed || 0 : 0));
         if (item.audience.product_id) extra.products[item.audience.product_id] = (extra.products[item.audience.product_id] || 0) + orders;
         else extra.all += orders;
       }
@@ -77,6 +97,7 @@ export function audiencePlugin({ rates, products, commsData = null }) {
       for (const item of activeItems(state, date)) {
         const a = item.audience, share = dayShare(a, date);
         if (!share) continue;
+        if (a.early) { a.so_far = {}; delete a.early; }   // the first look (reveal) is part of this first day, counted again in full here
         for (const [k, v] of Object.entries(a.plan)) a.so_far[k] = (a.so_far[k] || 0) + v * share;
         a.days_counted = (a.days_counted || 0) + 1;
         a.last_day = { date, visits: a.plan.visits * share }; // read by the website figures (simulation/simulator/web.mjs)

@@ -1,0 +1,26 @@
+/* Forms, buttons and small parts the site's sample pages never needed, because their buttons did nothing.
+   Same tokens as ../site/bo.css (--ink, --rule, --acc ...): nothing new in colour or type. */
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.btn.sm{height:32px;padding:0 12px;font-size:13px}
+.btn.danger{color:var(--bad);box-shadow:inset 0 0 0 1px #E9B9B3}
+.btn.danger:hover{background:var(--bad-bg)}
+.btn.acc{background:var(--acc);color:#fff;box-shadow:none}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.act{background:var(--bg);border-radius:12px;padding:14px;margin-top:10px;display:grid;gap:10px}
+.fld{display:grid;gap:5px;font-size:12.5px;color:var(--ink-2)}
+.in{height:38px;border-radius:9px;border:0;box-shadow:inset 0 0 0 1px #D5D8DE;background:#fff;padding:0 12px;font-size:14px;color:var(--ink);min-width:0;width:100%}
+textarea.in{height:auto;min-height:84px;padding:10px 12px;resize:vertical;line-height:1.45}
+select.in{padding-right:8px}
+.in:focus{outline:0;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.act .go{display:flex;gap:8px}
+.said{margin:10px 0 0;font-size:13px;color:var(--ink-2)}
+.said.ok{color:var(--ok)} .said.bad{color:var(--bad)}
+.radios{display:grid;gap:6px;border:0;padding:0;margin:0;font-size:13.5px}
+.radios legend{font-size:12.5px;color:var(--ink-2);padding:0;margin-bottom:4px}
+.radios label{display:flex;gap:8px;align-items:center}
+.more{display:flex;justify-content:center;padding:14px}
+.mono{font-family:var(--mono);font-size:12.5px}
+.mut{color:var(--ink-2)}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+@media (max-width:1000px){.cols3{grid-template-columns:minmax(0,1fr)}}

@@ -44,6 +44,7 @@ export function mountWindows(o) {
           <button type="button" data-act="close" aria-label="Close" title="Close">${ICONS.close}</button>
         </span>
       </header>
+      ${app.browser ? `<div class="win-addr"><button type="button" data-act="reload" aria-label="Reload" title="Reload"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4.5V8h-3.5"/></svg></button><span class="addr"><svg viewBox="0 0 24 24"><rect x="6" y="10.5" width="12" height="8.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>${esc(app.address || "")}</span></div>` : ""}
       <div class="win-body">
         <div class="win-load">${o.icon(app, { size: 44 })}</div>
         <iframe title="${esc(app.name)}" allow="clipboard-write"></iframe>
@@ -53,6 +54,7 @@ export function mountWindows(o) {
       </div>
       ${["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((d) => `<div class="rz rz-${d}" data-rz="${d}"></div>`).join("")}`;
     const frame = el.querySelector("iframe");
+    frame.name = w.app;   // so a test (or a link target) can tell one app's frame from another
     frame.addEventListener("load", () => {
       el.classList.add("is-loaded");
       o.onFrame(w.app, frame);
@@ -151,6 +153,8 @@ export function mountWindows(o) {
       if (b.dataset.act === "max") wm.toggleMax(app);
     });
     el.querySelector(".win-back").addEventListener("click", () => wm.minimise(app));
+    // A browser window's reload button puts the page back at its start.
+    el.querySelector('[data-act="reload"]')?.addEventListener("click", () => { const r = els.get(app); if (r) r.frame.src = r.frame.src; });
     const bar = el.querySelector(".win-bar");
     bar.addEventListener("dblclick", (e) => { if (!e.target.closest("button")) wm.toggleMax(app); });
     bar.addEventListener("pointerdown", (e) => {

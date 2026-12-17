@@ -528,7 +528,9 @@ function buildSim(o, snap) {
    */
   function syncCatalogue(date) {
     const ps = st().product_status || {};
-    const key = Object.keys(ps).length ? JSON.stringify(ps) : "";
+    // A made-up product's share follows its price today, so a price change must make the shares again.
+    const custom = (st().custom_products || []).map((p) => `${p.id}:${priceNow(p.variants[0].sku)}`).join(",");
+    const key = Object.keys(ps).length ? JSON.stringify(ps) + custom : "";
     if (!key) { if (cat) { cat = null; products = products0; wsum = wsum0; expected = expectedSales(); } return; }
     if (key === catKey && !cat?.novel) return;
     catKey = key;
@@ -545,10 +547,10 @@ function buildSim(o, snap) {
         const peers = known.filter((q) => q.category === p.category);
         const pool = peers.length ? peers : known;
         const typical = pool.reduce((n, q) => n + cfgD.product_weights[q.id], 0) / pool.length;
-        const prices = pool.map((q) => q.variants[0].price).sort((a, b) => a - b);
+        const prices = pool.map((q) => q.variants[0].price).sort((a, b) => a - b);   // the catalogue's own products: their launch prices
         const median = prices[Math.floor(prices.length / 2)];
         const age = Math.max(0, (Date.parse(date) - Date.parse(ps[p.id]?.available_from || date)) / DAY);
-        x = typical * Math.pow(p.variants[0].price / median, -R.price_elasticity_in_category) * (1 + R.novelty_boost * Math.exp(-age / R.novelty_days));
+        x = typical * Math.pow(priceNow(p.variants[0].sku) / median, -R.price_elasticity_in_category) * (1 + R.novelty_boost * Math.exp(-age / R.novelty_days));
         total += x * (1 - R.cannibalisation);
         novel = true;
       } else total += x;

@@ -8,6 +8,7 @@ import "./levers.js";
 import "./campaigns.js";
 import "./customers.js";
 import "./reviews.js";
+import "./invent.js";
 import "./tasks.js";
 import "./knowledge.js";
 import "../../simulation/world/extension.js";

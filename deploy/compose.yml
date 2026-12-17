@@ -1,0 +1,19 @@
+# Two containers: the walk-in server, and Caddy in front of it for HTTPS (it gets and renews the certificate itself).
+# Run on the server from the repo root:  docker compose -f deploy/compose.yml up -d --build
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env            # OVERTHINK_VOICE_* (the key for the characters' voices); never in git
+    mem_limit: 3500m             # a 4 GB server: leave room for the system and Caddy
+    expose: ["8787"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+volumes:
+  caddy_data:

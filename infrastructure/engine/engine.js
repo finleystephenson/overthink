@@ -184,6 +184,7 @@ export function createWorld({ business, products = [], services = [], policies =
     session: (opts) => makeSession(world, opts),
     setNow: (iso) => { world.state.now = iso; },
   };
+  registerCustomProducts(world);
   return world;
 }
 
@@ -191,7 +192,27 @@ export function createWorld({ business, products = [], services = [], policies =
 export function loadState(world, json) {
   const st = typeof json === "string" ? JSON.parse(json) : clone(json);
   world.state = st;
+  registerCustomProducts(world);
   return world;
+}
+
+/**
+ * Products a person invented (state.custom_products, made by create_product) join the catalogue the world looks things up in.
+ * WHY here and not in the tool: a saved state, a reset and the comparison twin are all worlds rebuilt from a state, so what
+ * the state holds must become real products every time one is loaded. Safe to call again: it adds only what is missing.
+ * Exported so the shop's own copy of the engine can learn the company's new products the same way.
+ */
+export function registerCustomProducts(world) {
+  const list = world.state.custom_products || [];
+  // The catalogue the world was made with, plus only the invented ones that are in this state.
+  world.products = world.products.filter((p) => !p.custom || list.some((c) => c.id === p.id));
+  for (const rec of list) {
+    if (world.products.some((p) => p.id === rec.id)) continue;
+    world.products.push(clone(rec));
+  }
+  world.index = buildIndex(world.products);
+  world.costs = null; world.costSource = null;
+  for (const rec of list) for (const v of rec.variants || []) if (!world.state.stock[v.sku]) world.state.stock[v.sku] = { on_hand: v.stock ?? 0, restock_date: null };
 }
 
 // ---------------------------------------------------------------- sessions and the call wrapper
@@ -350,6 +371,8 @@ function unitCost(ctx, sku) {
     w.costSource = ctx.st.suppliers;
     w.costs = {};
     for (const s of ctx.st.suppliers) for (const [k, v] of Object.entries(s.unit_cost || {})) w.costs[k] = v;
+    // An invented product has no supplier: what it cost to make is on its own record.
+    for (const p of ctx.st.custom_products || []) for (const v of p.variants || []) w.costs[v.sku] = p.unit_cost || 0;
   }
   return w.costs[sku] || 0;
 }
@@ -546,11 +569,14 @@ function deliveryFor(ctx, skus, postcode) {
   });
 }
 
+const MAX_LINE_QTY = 1000; // most of one item on one order line
+
 /** Price a basket: line totals, the delivery charge for the chosen method (null if not allowed) and the total. Pure; throws on unknown SKUs. */
 function basketQuote(ctx, items, method, postcode) {
   const lines = items.map((l) => {
     const { product, item } = lookupSku(ctx, l.sku);
-    if (!(l.qty >= 1)) fail("invalid_input", `Quantity for ${l.sku} must be at least 1.`);
+    // WHY whole and capped: a quantity becomes a list of items below, so 1e9 (or 1.5) would take the server down.
+    if (!Number.isInteger(l.qty) || l.qty < 1 || l.qty > MAX_LINE_QTY) fail("invalid_input", `Quantity for ${l.sku} must be a whole number from 1 to ${MAX_LINE_QTY}.`);
     return { sku: l.sku, name: `${product.name}, ${item.name}`, qty: l.qty, unit_price: item.price, line_total: round2(item.price * l.qty) };
   });
   const methods = lines.length ? deliveryFor(ctx, lines.flatMap((l) => Array(l.qty).fill(l.sku)), postcode) : [];
@@ -1893,6 +1919,33 @@ const TOOLS = [
     },
   },
 
+  {
+    name: "reopen_case", roles: ["support_agent", "support_lead"],
+    description: "Opens a case that was resolved or closed, so it is being worked again. A note says so.",
+    input_schema: obj({ case_number: str }, ["case_number"]),
+    // WHY: a customer who writes back after "solved" gets the same case back, with its history.
+    run(ctx, i) {
+      const c = ctx.st.cases.find((x) => x.number === i.case_number) || fail("not_found", `No case ${i.case_number}.`);
+      if (c.status !== "resolved" && c.status !== "closed") fail("rule_violation", `Case ${c.number} is not closed.`);
+      setField(ctx, `case ${c.number}`, c, "status", "open");
+      c.notes.push({ at: ctx.now, by: ctx.role, text: "Opened again." });
+      return { case_number: c.number, status: c.status };
+    },
+  },
+  {
+    name: "update_contact", roles: ["support_agent", "support_lead"],
+    description: "Sets where a customer contact stands: waiting (needs a reply), answered (we replied, the customer has the next move) or resolved (nothing more to do).",
+    input_schema: obj({ contact_id: str, outcome: { type: "string", enum: ["waiting", "answered", "resolved"] } }, ["contact_id", "outcome"]),
+    // WHY: a help desk lets a person close a thing that needs no answer ("thanks"), answer it, or open it again.
+    run(ctx, i) {
+      const c = ctx.st.contacts.find((x) => x.id === i.contact_id) || fail("not_found", `No contact ${i.contact_id}.`);
+      setField(ctx, `contact ${c.id}`, c, "outcome", i.outcome);
+      if (i.outcome === "answered") setField(ctx, `contact ${c.id}`, c, "answered_at", ctx.now);
+      if (i.outcome === "answered" && (c.first_reply_minutes == null)) setField(ctx, `contact ${c.id}`, c, "first_reply_minutes", Math.max(0, Math.round((Date.parse(ctx.now) - Date.parse(c.at)) / 60000)));
+      return { contact_id: c.id, outcome: c.outcome };
+    },
+  },
+
   // ============================== back office (generated worlds). Never the customer or the customer-facing assistant.
   {
     name: "get_company", roles: INTERNAL,
@@ -2876,7 +2929,7 @@ export function extend({ state = [], counters = [], tools = [], knowledge = [], 
 
 /** The helpers extension tools need, so they follow the same rules as the built-in ones. */
 export const kit = {
-  fail, clone, round2, nextId, stamp, ms, isoOf, dateOf, addDays, tokens, matches,
+  fail, clone, round2, nextId, buildIndex, stamp, ms, isoOf, dateOf, addDays, tokens, matches,
   schema: { str, num, bool, strs, obj },
   roles: { ALL: ALL_ROLES, STAFF, INTERNAL, CUSTOMER_ROLES, MONEY_READERS, MARKETING_READERS, STOCK_READERS, LENSES },
 };

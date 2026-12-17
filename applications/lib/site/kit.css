@@ -1,0 +1,41 @@
+/* Shared base for Overthought & Co.'s tools. Each tool sets its own colour and type on top. */
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+input,textarea{font:inherit;color:inherit}
+svg{display:block}
+img{display:block;max-width:100%}
+.ico{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.iconbtn{width:38px;height:38px;border-radius:99px;display:grid;place-items:center;flex:none;transition:background .15s,color .15s}
+.iconbtn:hover{background:rgba(127,127,127,.14)}
+.av{width:36px;height:36px;border-radius:99px;display:grid;place-items:center;font:600 13px/1 var(--font,inherit);color:#33363D;flex:none;letter-spacing:.01em;background:#E3E6EB}
+.av.co{background:#17181A!important;color:#fff}
+.av.co svg{width:56%;height:56%}
+.scroll{overflow:auto;scrollbar-width:thin;min-height:0}
+.ot-toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:#1F2023;color:#fff;border-radius:10px;padding:11px 16px;font-size:13.5px;z-index:90;opacity:0;pointer-events:none;transition:opacity .2s,transform .25s cubic-bezier(.2,.75,.2,1)}
+.ot-toast.on{opacity:1;transform:translate(-50%,0)}
+.ph{display:block;background:#E8EAEE}
+.mobile-only{display:none}
+@media (max-width:760px){.mobile-only{display:grid}.desk-only{display:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* touch: every control at least 44px */
+@media (pointer:coarse){.iconbtn{width:44px;height:44px}}
+
+/* ---- how things feel, the same in every app ---- */
+/* Every button, row and tab answers the pointer (hover), a press (a small push in) and the keyboard (one clear ring). */
+button,[role=tab],[role=option],summary,select{transition:background-color .15s,color .15s,box-shadow .15s,transform .1s,opacity .15s}
+button:not(:disabled):active,[role=tab]:active,summary:active{transform:scale(.975)}
+button:disabled{cursor:default}
+a:focus-visible,button:focus-visible,[role=tab]:focus-visible,[role=option]:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+input:focus-visible,textarea:focus-visible{outline-offset:-1px}
+/* Something new arrives: a short calm wash of colour that fades, never a jump. (OT.arrive marks the new rows.) */
+@keyframes ot-arrive{from{background-color:rgba(255,199,44,.38)}to{background-color:transparent}}
+.is-new{animation:ot-arrive 2.4s ease-out}
+/* A count changes (an unread badge counting down): it gives a small nod. */
+@keyframes ot-nod{40%{transform:scale(1.25)}}
+.ot-nod{animation:ot-nod .35s ease-out}
+/* A message on its way, and one that did not go. */
+.is-sending{opacity:.65}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

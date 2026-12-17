@@ -2,7 +2,7 @@
 // ALL business rules (prices, stock, eligibility, totals, refunds) come from the engine (engine.js) through
 // session.call(tool, input) or quoteBasket. This file only draws screens, reads forms and calls the engine.
 // The world is kept in localStorage so the shop remembers what you did. One ES module, no dependencies.
-import { createWorld, loadState, quoteBasket } from "./engine.js";
+import { createWorld, loadState, quoteBasket, registerCustomProducts } from "./engine.js";
 
 const D = window.OT_DATA || {};
 
@@ -12,13 +12,18 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 // WHY: record ids ("ORD-2000191") are for the system; people read "Order 2000191". Links and data attributes keep the id.
 const NO_WORDS = { ORD: "Order", RET: "Return", FIX: "Repair", BKG: "Booking", CASE: "Case", REG: "Registration" };
-const plainNo = (n) => { const m = /^([A-Z]+)-0*(\d+)$/.exec(String(n ?? "")); return m ? `${NO_WORDS[m[1]] || ""} ${m[2]}`.trim() : String(n ?? ""); };
-const bareNo = (n) => String(n ?? "").replace(/^[A-Z]+-0*/, "");
+// WHY the map: inside the company's desktop this shop keeps its own copy of the orders, numbered on its own, while the company
+// (Till, Letterbox, Front Desk) numbers them itself. A shopper who was told "order 20189" would look for it in Till and not find
+// it, so an order passed to the company is shown by the company's number everywhere in the shop (set by tellTheCompany).
+const COMPANY_NO = (() => { try { return JSON.parse(sessionStorage.getItem("ot-company-no") || "{}"); } catch { return {}; } })();
+const saidNo = (n) => String(COMPANY_NO[String(n)] || n);
+const plainNo = (n) => { const m = /^([A-Z]+)-0*(\d+)$/.exec(saidNo(n ?? "")); return m ? `${NO_WORDS[m[1]] || ""} ${m[2]}`.trim() : saidNo(n ?? ""); };
+const bareNo = (n) => saidNo(n ?? "").replace(/^[A-Z]+-0*/, "");
 const money = (n) => "£" + (Number.isInteger(n) ? n : Number(n).toFixed(2));
 const dateOf = (s) => { const d = new Date(String(s).length === 10 ? s + "T12:00:00Z" : s); return isNaN(d) ? String(s) : d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }); };
 const dateTime = (s) => { const d = new Date(s); return isNaN(d) ? String(s) : d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }); };
 const addDays = (day, n) => new Date(Date.parse(String(day).slice(0, 10) + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => nowIso().slice(0, 10);
 const label = (s) => String(s || "").replace(/_/g, " ");
 const tag = (s) => `<span class="status">${esc(label(s))}</span>`;
 const bad = (m) => `<div class="alert bad" role="alert">${esc(typeof m === "string" ? m : plain(m))}</div>`;
@@ -47,8 +52,11 @@ const VER = (() => { const s = JSON.stringify(D); let h = 5381; for (let i = 0; 
 let world, sess = null, custId = null, bag = [];
 const MUTATING = new Set(["create_customer", "place_order", "cancel_order", "update_order", "create_return", "report_problem", "register_product", "create_repair", "approve_repair_quote", "create_booking", "reschedule_booking", "cancel_booking", "open_case", "add_case_note"]);
 
+// Inside the company's desktop the shop keeps the company's date (the desktop page knows it), not the visitor's own clock:
+// once the company has moved on a few days, orders and reviews here must not look older than the company's own. Alone on the web it is the clock.
+const nowIso = () => { try { return window.top !== window && window.top.OT?.RAW_NOW ? window.top.OT.RAW_NOW : new Date().toISOString(); } catch { return new Date().toISOString(); } };
 function initWorld() {
-  const args = { business: D.business, products: D.products || [], services: D.services || [], policies: D.policies || [], help: D.help || [], seed: D.seed || {}, now: new Date().toISOString() };
+  const args = { business: D.business, products: D.products || [], services: D.services || [], policies: D.policies || [], help: D.help || [], seed: D.seed || {}, now: nowIso() };
   world = createWorld(args);
   const saved = jget("state", null);
   if (saved && saved.ver === VER && saved.state) {
@@ -57,6 +65,9 @@ function initWorld() {
   custId = store.get("cust");
   if (custId && !world.state.customers.some((c) => c.id === custId)) { custId = null; store.del("cust"); }
   // Drop anything in the bag that is no longer a real SKU.
+  readBag();
+}
+function readBag() {
   bag = jget("bag", []).filter((l) => l && l.qty >= 1 && (() => { try { quoteBasket(world, { items: [l], delivery_method: "", postcode: "" }); return true; } catch { return false; } })());
 }
 function save() {
@@ -342,6 +353,61 @@ function initBag(root) {
   render();
 }
 
+// ---------------------------------------------------------------- the company's own software
+// Shown in the company's desktop (inside its browser window), a purchase also happens in that company's real sandbox:
+// the same customer and the same order are sent to its engine, so it lands in Till, Tally, Front Desk and the orders
+// mailbox. The sandbox's own engine prices it again from the shop's records, so nothing sent here sets a price. The
+// visitor's walk-in cookie is the only credential and the page never sees it. Alone on the web this does nothing.
+async function tellTheCompany(sent) {
+  if (!sent || window.top === window) return null;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // One call to the company. A busy server (429) is waited out; any answer that is not the engine's own is a clear failure.
+  const post = async (tool, input, headers) => {
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(`/tools/${tool}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(input) }).catch(() => null);
+      if (r && r.status === 429) { await wait(900 * (i + 1)); continue; }
+      const j = r && await r.json().catch(() => null);
+      if (j && typeof j.ok === "boolean") return j;
+    }
+    return { ok: false, error: { code: "unreachable", message: "The company did not answer." } };
+  };
+  const lost = (why) => {
+    // Never silent: the console says why, and the desktop shows a quiet card (desktop.js) so the visitor knows.
+    console.warn("The shop could not pass this order to the company:", why);
+    parent.postMessage({ ot: "order-lost", why: String(why).slice(0, 200) }, location.origin);
+    return null;
+  };
+  try {
+    const p = sent.person;
+    // A person the company already knows signs in; a new one makes an account (the shop's made-up people are often both).
+    let id = null;
+    const made = await post("create_customer", { name: p.name, email: p.email, phone: p.phone, address: sent.order.address }, { "x-role": "support_agent" });
+    if (made.ok) id = made.data.id;
+    else { const known = await post("list_customers", { search: p.email, limit: 5 }, { "x-role": "manager" }); id = known.ok ? (known.data.customers.find((c) => String(c.email).toLowerCase() === String(p.email).toLowerCase()) || {}).id : null; }
+    if (!id) return lost(made.error?.message || "no customer");
+    // The company's own shelves and delivery rules can differ a little from the shop window's copy (its stock moves as days
+    // pass). When it refuses, mend the order the way a shop assistant would (what is left, a way to deliver, a way to pay) and
+    // try again, so a sale the shopper made always lands.
+    const order = { ...sent.order, items: sent.order.items.map((l) => ({ ...l })) };
+    let r = null;
+    for (let tries = 0; tries < 4; tries++) {
+      r = await post("place_order", order, { "x-role": "customer", "x-customer-id": id });
+      if (r.ok) break;
+      const m = String(r.error?.message || "");
+      const short = m.match(/^(\S+) has only (\d+) in stock/), allowed = m.match(/Allowed: ([a-z-]+)/), later = /Later is for orders/.test(m);
+      if (short) { const l = order.items.find((x) => x.sku === short[1]); if (!l) break; l.qty = Number(short[2]); order.items = order.items.filter((x) => x.qty > 0); if (!order.items.length) break; }
+      else if (allowed) order.delivery_method = allowed[1];
+      else if (later) order.payment = { method: "card", card_number: "4242 4242 4242 4242" };
+      else break;
+    }
+    if (!r.ok) return lost(`${r.error?.code}: ${r.error?.message}`);
+    const o = r.data;
+    // Tell the desktop at once, so it can show the order arriving (a card, the dock, the bank figure).
+    parent.postMessage({ ot: "order", number: o.number, total: o.totals?.total ?? null, what: String(o.items?.[0]?.name || "an order").split(",")[0], more: Math.max(0, (o.items?.length || 1) - 1) }, location.origin);
+    return o;
+  } catch (e) { return lost(e && e.message); }
+}
+
 // ---------------------------------------------------------------- checkout
 // Nobody types their own details here. Checkout shows a made-up customer from this list (public-domain characters
 // and places only) and "Randomise" picks another. Postcodes use invented areas the engine delivers to; any that
@@ -375,7 +441,10 @@ const PEOPLE = [
   ["Little Red Riding Hood", "Grandmother's Cottage, The Woods", "Over the River", "GM1 1WF", "red.riding.hood", "697"],
   ["Gretel", "The Gingerbread House", "The Deep Dark Forest", "GB1 1CK", "gretel", "812"],
 ].map(([name, line1, town, postcode, user, n]) => ({ name, line1, town, postcode, email: `${user}@example.com`, phone: `07700 900${n}` }))
-  .filter((p) => !(D.business?.delivery?.excluded_postcode_prefixes || []).includes(p.postcode.match(/^[A-Z]{1,2}/)?.[0]));
+  .filter((p) => !(D.business?.delivery?.excluded_postcode_prefixes || []).includes(p.postcode.match(/^[A-Z]{1,2}/)?.[0]))
+  // Never a shopper who shares a name with someone on the company's own team: in the company's software an order from
+  // "Ebenezer Scrooge" (the finance man) read as if a colleague had bought it.
+  .filter((p) => !["Ebenezer Scrooge", "Phileas Fogg", "Mr Toad", "Robinson Crusoe", "Bob Cratchit", "Mrs Hudson", "Mr Fezziwig", "Sam Weller", "Esther Summerson", "Mole", "Hephaestus"].includes(p.name));
 const pickPerson = (not) => { const pool = PEOPLE.filter((p) => p !== not); return pool[Math.floor(Math.random() * pool.length)]; };
 // The made-up customer for this bag: picked once when the bag first has something in it, kept (by name) until the
 // bag is empty again, shown on the bag and at checkout. who(true) is Randomise. Delivery is quoted to their postcode.
@@ -523,6 +592,7 @@ function initCheckout(root) {
   const ready = () => { busy = false; btn().disabled = false; btn().textContent = "Place order"; };
   const fail = (e) => { msg().innerHTML = bad(e); ready(); $("[role=alert]", msg())?.scrollIntoView({ block: "nearest" }); };
   // Sign in as the made-up person (the same person may have ordered before), then send one real place_order.
+  let sent = null;   // what was sent to the engine, so the company's own software can be told the same order
   function place(payment) {
     const address = { line1: person.line1, town: person.town, postcode: person.postcode };
     const known = world.state.customers.find((c) => String(c.email).toLowerCase() === person.email);
@@ -532,9 +602,17 @@ function initCheckout(root) {
       if (!made.ok) return made;
       signIn(made.data.id);
     }
+    sent = { person: { ...person }, order: { items: bag.map(({ sku, qty }) => ({ sku, qty })), delivery_method: method, address, payment } };
     return call("place_order", { items: bag.map(({ sku, qty }) => ({ sku, qty })), delivery_method: method, address, payment });
   }
-  const goToOrder = (o) => { bag = []; saveBag(); opts.method = ""; saveOpts(); location.href = `order.html?n=${encodeURIComponent(o.number)}&placed=1`; };
+  const goToOrder = (o) => {
+    bag = []; saveBag(); opts.method = ""; saveOpts();
+    const go = () => { location.href = `order.html?n=${encodeURIComponent(o.number)}&placed=1`; };
+    tellTheCompany(sent).then((co) => {
+      if (co?.number) { COMPANY_NO[o.number] = co.number; try { sessionStorage.setItem("ot-company-no", JSON.stringify(COMPANY_NO)); } catch { /* storage blocked */ } }
+      go();
+    }, go);
+  };
   // A payment that didn't go through (the engine saved it as payment_failed): one plain line, then try again.
   function didntGo(r, prob, label) {
     problem = prob; stageText = label || prob.head; stage = "fail"; anim = "shake"; ready(); drawPay();
@@ -981,14 +1059,83 @@ function initBook(root) {
 }
 
 // ---------------------------------------------------------------- start
-function start() {
-  initWorld(); updateCount();
+// Inside the company's desktop the shop sells at the company's own prices: a price changed in Till shows here, and
+// a desk that started again goes back to the launch prices. (Alone on the web this does nothing.) The shop's engine
+// copy is moved with its own change_price as manager; the sandbox still prices every order again when it arrives.
+async function syncCompanyPrices() {
+  if (window.top === window) return;
+  try {
+    const r = await fetch("/tools/price_history", { method: "POST", headers: { "content-type": "application/json", "x-role": "manager" }, body: "{}", signal: AbortSignal.timeout(2500) }).then((x) => x.json());
+    if (!r.ok) return;
+    const target = {};
+    for (const h of r.data.changes) if (!(h.sku in target)) target[h.sku] = h.new_price;   // newest first
+    const mgr = world.session({ role: "manager" });
+    let moved = false;
+    for (const [sku, hit] of Object.entries(world.index.skus)) {
+      const want = sku in target ? target[sku] : hit.item.price;
+      const have = mgr.call("price_history", { sku }).data?.price_now;
+      if (!Number.isFinite(want)) continue;
+      if (have !== want && mgr.call("change_price", { sku, new_price: want, reason: "The company's own price", from: today() }).ok) moved = true;
+      hit.item.price = want;   // the product pages draw the price from the catalogue entry, which is freshly loaded on every page
+    }
+    if (moved) save();
+  } catch (e) { console.warn("company prices", String(e)); /* the shop still works with the prices it has */ }
+}
+
+// Products made up on the company's desk (Till, "New product") are on sale here too. The shop is a built site, so a made-up
+// product has no page of its own: it joins the shop's list and opens the one made-up product page (mine.html?p=...).
+// The shop's own copy of the engine is taught the record, so a basket, a quote and a checkout work for it as for any product;
+// the company still prices every order again when it arrives. Alone on the web this does nothing.
+let mine = [];
+async function syncCompanyProducts() {
+  if (window.top === window) return;
+  try {
+    const r = await fetch("/tools/list_custom_products", { method: "POST", headers: { "content-type": "application/json", "x-role": "manager" }, body: "{}", signal: AbortSignal.timeout(2500) }).then((x) => x.json());
+    if (!r.ok) return;
+    mine = r.data.products;
+    // The state holds exactly what the company holds now (a desk that started again has none).
+    world.state.custom_products = mine.map((p) => ({ ...p, unit_cost: 0 }));
+    world.state.product_status ||= {};
+    for (const p of mine) {
+      world.state.product_status[p.id] = { status: p.status, available_from: null };
+      for (const v of p.variants) world.state.stock[v.sku] = { on_hand: v.stock, restock_date: null };
+    }
+    registerCustomProducts(world);
+    for (const p of mine) D.items[p.variants[0].sku] = { name: p.name, sub: "", src: p.picture_url, cut: false, ground: "#ece6da", href: `mine.html?p=${encodeURIComponent(p.id)}` };
+    skuMap = null;
+    readBag();   // a made-up product in the bag was not known to the shop until now
+  } catch (e) { console.warn("company products", String(e)); }
+}
+/** The cards for made-up products, at the end of the shop's list. Names are the visitor's words: escaped. */
+function showMine() {
+  const grid = $(".cards"); if (!grid || !mine.length || document.body.dataset.view === "missing") return;
+  for (const p of mine.filter((x) => x.status === "active")) {
+    const a = document.createElement("a"); a.className = "card"; a.href = `mine.html?p=${encodeURIComponent(p.id)}`; a.style.setProperty("--c", "#ece6da");
+    a.innerHTML = `<div class="card-pic"><img class="framed" src="${esc(p.picture_url)}" alt="" width="1280" height="720" loading="lazy"></div><div class="card-txt"><h3>${esc(p.name)}</h3><p>${esc(p.summary)}</p><div class="card-foot"><span class="price">${money(p.variants[0].price)}</span></div></div>`;
+    grid.appendChild(a);
+  }
+}
+/** The made-up product's page: the same buy box as every product page (initProduct runs it). */
+function initMine(root) {
+  const p = mine.find((x) => x.id === new URLSearchParams(location.search).get("p"));
+  if (!p) { root.innerHTML = '<p class="muted">That product is not here. <a href="shop.html">Back to the shop</a></p>'; return; }
+  document.title = `${p.name} | Overthought & Co.`;
+  root.innerHTML = `<section class="pdp"><div class="wrap pdp-in"><div class="pdp-pic"><div class="pdp-frame"><div class="pic" style="--c:#ece6da"><img class="framed" src="${esc(p.picture_url)}" alt="" width="1280" height="720"></div></div></div>
+    <div class="pdp-buy" data-product="${esc(p.id)}"><h1>${esc(p.name)}</h1><p class="tagline">${esc(p.summary)}</p>
+    <div class="priceline"><span class="big" data-price>${money(p.variants[0].price)}</span><span class="stock" data-stock></span></div>
+    <div class="buyrow"><div class="qty"><button type="button" data-step="-1" aria-label="One fewer">−</button><input type="number" min="1" max="20" value="1" data-qty aria-label="Quantity" inputmode="numeric"><button type="button" data-step="1" aria-label="One more">+</button></div>
+    <button type="button" class="btn add" data-add><span class="add-lbl">Add to bag</span><span class="add-done" aria-hidden="true">Added</span></button></div></div></div></section>`;
+  initProduct($("[data-product]", root));
+}
+
+async function start() {
+  initWorld(); await syncCompanyProducts(); await syncCompanyPrices(); updateCount(); showMine();
   window.addEventListener("storage", (e) => { if (e.key === "ot:bag") { bag = jget("bag", []); updateCount(); } });
   const run = (fn, ...a) => { try { fn(...a); } catch (e) { console.error(e); } };
   $$("[data-product]").forEach((r) => run(initProduct, r));
   run(initAccessories);
   if (document.body.dataset.view === "help") run(initHelp);
-  const apps = { bag: initBag, checkout: initCheckout, order: initOrder, track: initTrack, account: initAccount };
+  const apps = { mine: initMine, bag: initBag, checkout: initCheckout, order: initOrder, track: initTrack, account: initAccount };
   $$("[data-app]").forEach((r) => apps[r.dataset.app] && run(apps[r.dataset.app], r));
   $$("[data-book]").forEach((r) => run(initBook, r));
 }

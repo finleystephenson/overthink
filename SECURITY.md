@@ -89,3 +89,7 @@ Put TLS in front, using a reverse proxy. Only use `--trust-proxy` when that prox
 ## Reporting a vulnerability
 
 Please report it privately, not in a public issue: on GitHub, open the repository's **Security** tab and choose **Report a vulnerability** ([github.com/finleystephenson/overthink/security](https://github.com/finleystephenson/overthink/security)). Say what you found, how to reproduce it, and what it lets someone do. We will answer there.
+
+## Walk-in mode
+
+A public visitor gets a private sandbox and the owner token of it, in an `HttpOnly; SameSite=Strict` cookie (`ot_walkin`), so scripts in a page cannot read it and other sites cannot send it. Other desks answer 404 (ids cannot be probed), the cookie is not accepted on `/mcp`, and `POST` requests from other websites are refused as before. New desks are limited per address per hour and by the store's cap. The people in a walk-in answer by written rules; an optional model voice is configured only by `OVERTHINK_VOICE_*` environment variables, is capped per visitor, per reply and per day, treats everything a visitor writes as untrusted text, and falls back to the rules on any cap, failure or suspicious answer. Visitors can only write to people inside their sandbox; nothing is sent outside. Tests: `infrastructure/server/walk-in.test.mjs`. Not protected: many addresses together can still fill the sandbox cap; a visitor holds a real owner key to their own desk (they may mint keys, connect an AI, or point a job at a public web address, all within the hosted network guard).
