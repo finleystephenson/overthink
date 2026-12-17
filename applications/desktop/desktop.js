@@ -20,16 +20,14 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const DOCK = [
   ["shop", "Shop", "shop"], ["letterbox", "Letterbox", "letterbox"], ["kettle", "Kettle", "kettle"], ["front-desk", "Front Desk", "frontdesk"],
   ["till", "Till", "till"], ["tally", "Tally", "tally"], ["mutter", "Mutter", "mutter"], ["stockroom", "Stockroom", "stockroom"],
-  ["megaphone", "Megaphone", "megaphone"], ["squint", "Squint", "squint"], ["daily-overthinker", "The Paper", "news"], ["files", "Files", "filing"], ["people", "People", "people"],
+  ["megaphone", "Megaphone", "megaphone"], ["squint", "Squint", "squint"], ["daily-overthinker", "The Paper", "news"], ["files", "Files", "filing"],
 ];
 const apps = new Map(DOCK.map(([id, name, glyph]) => [id, { id, name, glyph, plain: id === "shop" ? "Browser" : "" }]));
 // The shop is a browser window on the company's website, at the address a customer would type.
 Object.assign(apps.get("shop"), { browser: true, address: "overthought.expanza.co.uk", url: "/shop/", plain: "Browser" });
-const PLAIN = { letterbox: "Email", kettle: "Team chat", "front-desk": "Customer help", till: "Sales", tally: "Accounts", mutter: "Social", stockroom: "Stock", megaphone: "Marketing", squint: "Photos", "daily-overthinker": "Newspaper", files: "Documents", people: "Team" };
+const PLAIN = { letterbox: "Email", kettle: "Team chat", "front-desk": "Customer help", till: "Sales", tally: "Accounts", mutter: "Social", stockroom: "Stock", megaphone: "Marketing", squint: "Photos", "daily-overthinker": "Newspaper", files: "Documents" };
 for (const [id, p] of Object.entries(PLAIN)) apps.get(id).plain = p;
-// People has no mark in the site's kit, so it draws its own in the same style (two heads, one orange light).
-const PEOPLE = '<circle cx="9" cy="8.5" r="3.3" fill="currentColor" stroke="none"/><path d="M3 19.5c.9-3.2 3.3-4.8 6-4.8s5.1 1.6 6 4.8" fill="currentColor" stroke="none"/><circle cx="17" cy="8" r="2.4" fill="#FF7433" stroke="none"/><path d="M16.2 14.2c2.4-.3 4.2 1 4.8 4.3" />';
-const glyphOf = (app, size = 24) => app.glyph === "people" ? `<svg class="glyph" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">${PEOPLE}</svg>` : OT.glyph(app.glyph, size);
+const glyphOf = (app, size = 24) => OT.glyph(app.glyph, size);
 
 const world = getClient();
 const state = { badges: {}, name: "" };
