@@ -32,6 +32,28 @@ export function ensureWorlds({ sizes = ["demo", "standard"], bench = false, log 
       ok = false;
     }
   }
+  return ensureHistory(log) && ok;
+}
+
+/**
+ * The second half of a world: the document library (knowledge.json) and the wider world's past (news, rivals, economy, trends).
+ * WHY here: they are written by their own builders after the world itself, and a fresh copy used to go without them, so Files
+ * was nearly empty and the paper had no history.
+ */
+export function ensureHistory(log = console.log) {
+  const folder = (kind, size) => join(ROOT, "business", "data", kind, size);
+  const built = ["world", "world-bench"].flatMap((kind) => ["demo", "standard"].map((size) => [kind, size])).filter(([k, s]) => existsSync(join(folder(k, s), "company.json")));
+  const node = (...args) => spawnSync(process.execPath, ["--import", HOOK, ...args], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] }).status === 0;
+  let ok = true;
+  if (built.some(([k, s]) => !existsSync(join(folder(k, s), "knowledge.json")))) {
+    log("Writing the company's document library.");
+    ok = node("business/builder/build-knowledge.mjs") && ok;
+  }
+  for (const [kind, size] of built) {
+    if (kind !== "world" || existsSync(join(folder(kind, size), "world_news.json"))) continue;
+    log(`Writing five years of the wider world's history for the ${size} world.`);
+    ok = node("simulation/world/build-history.mjs", join("business", "data", kind, size)) && ok;
+  }
   return ok;
 }
 

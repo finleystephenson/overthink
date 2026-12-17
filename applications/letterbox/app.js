@@ -101,7 +101,9 @@ import { createPeople } from "../lib/site-kit/people.js";
   function long(t) {
     t = OT.at(t);
     var days = Math.round((OT.NOW - t) / 864e5);
-    var hrs = Math.max(1, Math.round((OT.NOW - t) / 36e5)), ago = days < 1 ? (hrs === 1 ? '1 hour ago' : hrs + ' hours ago') : days === 1 ? 'yesterday' : days < 31 ? days + ' days ago' : '';
+    var mins = Math.round((OT.NOW - t) / 6e4), hrs = Math.round(mins / 60);
+    // The company's clock stands still while you work, so anything sent today by you or answered since is "just now".
+    var ago = mins < 2 ? 'just now' : mins < 55 ? mins + ' minutes ago' : days < 1 ? (hrs === 1 ? '1 hour ago' : hrs + ' hours ago') : days === 1 ? 'yesterday' : days < 31 ? days + ' days ago' : '';
     return DAY[t.getUTCDay()].slice(0, 3) + ' ' + t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + ' ' + t.getUTCFullYear() + ', ' + p2(t.getUTCHours()) + ':' + p2(t.getUTCMinutes()) + (ago ? ' (' + ago + ')' : '');
   }
   function dateOnly(s) { if (!s) return ''; var t = OT.at(s); return t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + ' ' + t.getUTCFullYear(); }

@@ -36,7 +36,7 @@
   OT.short = function (x) { x = D(x); return OT.sameDay(x, OT.NOW) ? OT.time(x) : OT.day(x); };
   OT.long = function (x) { x = D(x); return DAY[x.getUTCDay()].slice(0, 3) + ' ' + x.getUTCDate() + ' ' + MON[x.getUTCMonth()] + ' ' + x.getUTCFullYear() + ', ' + OT.time(x); };
   OT.dayName = function (x) { x = D(x); var d = Math.round((Date.UTC(OT.NOW.getUTCFullYear(), OT.NOW.getUTCMonth(), OT.NOW.getUTCDate()) - Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate())) / 864e5); return d === 0 ? 'Today' : d === 1 ? 'Yesterday' : DAY[x.getUTCDay()] + ' ' + x.getUTCDate() + ' ' + MON[x.getUTCMonth()] + (x.getUTCFullYear() !== OT.NOW.getUTCFullYear() ? ' ' + x.getUTCFullYear() : ''); };
-  OT.ago = function (x) { var m = Math.max(1, Math.round((OT.NOW - D(x)) / 6e4)); return m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : m < 10080 ? Math.round(m / 1440) + 'd' : OT.day(x); };
+  OT.ago = function (x) { var m = Math.round((OT.NOW - D(x)) / 6e4); return m < 2 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : m < 10080 ? Math.round(m / 1440) + 'd' : OT.day(x); };
   // 'Today, 09:43', 'Yesterday', 'Tuesday', '3 Oct': the way mail and chat apps label a moment
   OT.rel = function (x) { var d = OT.dayName(x); return d === 'Today' ? OT.time(x) : d === 'Yesterday' ? 'Yesterday' : (OT.NOW - D(x)) < 6 * 864e5 ? d.split(' ')[0] : OT.day(x); };
   OT.money = function (n) { return '£' + Number(n).toFixed(2).replace(/\.00$/, ''); };

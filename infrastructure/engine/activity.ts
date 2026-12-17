@@ -243,7 +243,9 @@ const TOOLS: EngineTool[] = [
       const replyTo = optional(i, 'thread_id');
       const again =
         replyTo !== null && mailbox === 'hello'
-          ? (list(ctx.st, 'contacts') as Array<Record<string, unknown>>).find((c) => c['id'] === replyTo)
+          ? (list(ctx.st, 'contacts') as Array<Record<string, unknown>>).find(
+              (c) => c['id'] === replyTo,
+            )
           : undefined;
       if (again !== undefined) {
         again['outcome'] = 'waiting';
@@ -253,20 +255,21 @@ const TOOLS: EngineTool[] = [
         again !== undefined
           ? again
           : mailbox === 'hello'
-          ? raiseContact(ctx, {
-              customerId,
-              channel: 'email',
-              topic: optional(i, 'topic') ?? 'other',
-              summary: subject,
-              order,
-            })
-          : null;
+            ? raiseContact(ctx, {
+                customerId,
+                channel: 'email',
+                topic: optional(i, 'topic') ?? 'other',
+                summary: subject,
+                order,
+              })
+            : null;
       const emails = list(ctx.st, 'emails');
       const id = nextIn(emails, 'EM', 6);
       // An answer to a letter we sent joins that conversation (only if the conversation is really in this mailbox).
       const wanted = optional(i, 'thread_id');
       const inThread =
-        wanted !== null && emails.some((e) => e['thread_id'] === wanted && e['mailbox'] === mailbox);
+        wanted !== null &&
+        emails.some((e) => e['thread_id'] === wanted && e['mailbox'] === mailbox);
       emails.push({
         id,
         key: `activity|${id}`,
